@@ -3,7 +3,7 @@
 // ผลที่ผ่านพิสูจน์ตรรกะของโค้ดเท่านั้น ไม่ได้พิสูจน์ว่าบริการที่ Deploy แล้วทำงานกับแหล่งจริง
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
-import { handle, SCHEMA, _reset, parseCsv, parseCidrs, ipNum, normDT, persons, SOURCES, _stat, _coldIsolate, _coldImg, awAggregate, awNotes, WORKER_REV } from '../src/index.js';
+import { handle, SCHEMA, _reset, parseCsv, parseCidrs, ipNum, normDT, persons, SOURCES, _stat, _coldIsolate, _coldImg, awAggregate, awNotes, WORKER_REV, _plantInflight } from '../src/index.js';
 import { awRowsBase, gvizBody, AW_HEAD } from './aw_fixture.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let fails = 0, n = 0; const ok = (name, cond, info) => { n++; if (!cond) fails++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || info === undefined ? '' : ' — ' + info)); };
@@ -557,5 +557,41 @@ r = await run('/server/README.md'); const r5 = await run('/../x'); ok('ไฟล
       // ข้อสังเกตสร้างจากผลอ่าน: เดือนล่าสุด/วันไม่ครบ/นาทีว่าง/คุณภาพ — ไม่มีข้อความเดิม “30 มิ.ย.”/“ตั้งแต่ ก.ค.”
       const an = awNotes(awAggregate({ head: AW_HEAD.map((h) => h.replace(/\s+/g, '')), rows: awRowsBase() })).join(' | ');
       ok('[รอบ 14.3] ข้อสังเกต Anywheel สร้างจากข้อมูลจริง (วันที่ล่าสุด · วันไม่ครบ · คุณภาพแถว) ไม่ฝังเดือน', /ข้อมูลการใช้งานล่าสุดคือ 31 ต\.ค\. 2569/.test(an) && /ไม่ครบทุกวัน/.test(an) && /แถวที่อ่านเดือนไม่ได้ 1/.test(an) && !/30 มิ\.ย\.|ตั้งแต่ ก\.ค\./.test(an), an); }
+    // ================= รอบ 14.4: งานอ่านค้างของคำขอที่จบไปแล้ว (เหตุการณ์จริง 8 ธ.ค. 2569 · diag_log: “This promise was created by a request that has since ended…”) =================
+    { NOW += 86400e3; _reset(); downGid = ''; const U = (await loginAs('0123')).cookie, INC = SOURCES(E).incidents[1];
+      const ce = console.error; console.error = () => {};
+      try {
+        const st = async (sc, ray, cookie) => { const x = await handle(req('/api/stats?scope=' + sc, { cookie: cookie === undefined ? U : cookie, ray }), E, { fetch: fetchMock, now: () => NOW }); return { s: x.status, j: await x.json() }; };
+        const dead = () => { const p = Promise.reject(new Error('This promise was created by a request that has since ended, so it can never settle. With the handle_cross_request_promise_resolution compatibility flag, a promise can only settle in the request that created it.')); p.catch(() => {}); return p; };
+        const diagOf = (ref) => db._db.prepare('SELECT ev, part, stage, code, type FROM diag_log WHERE ref = ? ORDER BY id').all(ref);
+        const ok0 = await st('rest', 'RAY1440OK'), okInc = await st('inc', 'RAY1440OKI');      // รอบปกติ: อ่านสำเร็จ + เก็บผลสำรอง
+        const lkgAt = ok0.j.sourceReadAt.gate;
+        // จำลองเหตุการณ์: คำขอก่อนหน้า (คนละคำขอ) เริ่มอ่าน 4 แหล่งแล้วจบไปก่อนอ่านเสร็จ → งานค้างใน inflight (runtime ตอบคำขออื่นที่รอด้วย Error ข้างบน)
+        NOW += 130e3; for (const k of ['incidents', 'gate', 'lostfound', 'lfYear']) await _plantInflight(E, k, dead(), NOW - 2000);
+        const r0 = { ...(_stat.reads) }, a = await st('rest', 'RAY1440ABND'), b = await st('inc', 'RAY1440ABNI'), r1 = _stat.reads;
+        ok('[รอบ 14.4] งานอ่านของคำขอที่จบไปแล้ว → ไม่ตัดสินว่า “internal” · อ่านเองใหม่ครั้งเดียวต่อแหล่ง → L&F/L&F รายปี/รถเข้า/เหตุการณ์ได้ข้อมูลสด (ไม่ใช้ผลสำรอง)',
+          a.s === 200 && b.s === 200 && !Object.keys(a.j.errors).length && !Object.keys(b.j.errors).length && !a.j.stale && !b.j.stale && a.j.sourceReadAt.gate && a.j.sourceReadAt.lostfound && a.j.sourceReadAt.lostfoundYear && b.j.sourceReadAt.incidents
+          && r1.gate - (r0.gate || 0) === 1 && r1.lostfound - (r0.lostfound || 0) === 1 && r1.lfYear - (r0.lfYear || 0) === 1 && r1.incidents - (r0.incidents || 0) === 1, JSON.stringify({ e: a.j.errors, ei: b.j.errors, r0, r1 }));
+        const dg = diagOf('RAY1440ABND');
+        ok('[รอบ 14.4] มีหลักฐานใน diag_log ด้วย ref ของคำขอ: inflight-abandoned · stage source-wait · แยกรายแหล่ง (ไม่มีข้อความชีท/ข้อมูลบุคคล)', dg.length === 3 && dg.every((x) => x.ev === 'inflight-abandoned' && x.stage === 'source-wait') && dg.map((x) => x.part).sort().join() === 'gate,lfYear,lostfound', JSON.stringify(dg));
+        // งานค้างที่ไม่มีวัน settle และเก่ากว่าเวลาจำกัดการอ่าน (30 วินาที) → ไม่รอ (เดิมรอตลอด) อ่านเองทันที
+        NOW += 130e3; await _plantInflight(E, 'incidents', new Promise(() => {}), NOW - 60e3);
+        const c = await Promise.race([st('inc', 'RAY1440STALE'), new Promise((r) => setTimeout(() => r({ hang: true }), 3000))]);
+        ok('[รอบ 14.4] งานค้างเก่ากว่า 30 วินาที (ไม่มีวัน settle) → ไม่ค้างรอ · อ่านสดเอง · บันทึก inflight-stale', !c.hang && c.s === 200 && !Object.keys(c.j.errors).length && c.j.sourceReadAt.incidents && diagOf('RAY1440STALE').some((x) => x.ev === 'inflight-stale' && x.part === 'incidents'), JSON.stringify(c.j ? c.j.errors : c));
+        // ต้นทางล้มจริงหลังงานค้าง → รหัสตรงสาเหตุของต้นทาง (ไม่ใช่ internal) + ผลสำรองพร้อมเวลาอ่านสำเร็จล่าสุด (ไม่ใช่ข้อมูลสด)
+        NOW += 130e3; await _plantInflight(E, 'gate', dead(), NOW - 1000); downGid = SOURCES(E).gate[1];
+        const d = await st('rest', 'RAY1440DOWN'); downGid = '';
+        ok('[รอบ 14.4] งานค้าง + ต้นทางล้มจริง → errors.gate = รหัสของต้นทาง (source-private) ไม่ใช่ internal · ใช้ผลสำรองพร้อมเวลา · ไม่มีเวลาอ่านสดของรถเข้า · แหล่งอื่นในคำขอเดียวกันสดตามปกติ',
+          d.s === 200 && d.j.errors.gate === 'source-private' && d.j.stale && d.j.stale.gate && d.j.stale.gate.at && !d.j.sourceReadAt.gate && d.j.sourceReadAt.lostfound && !d.j.errors.lostfound, JSON.stringify({ e: d.j.errors, st: d.j.stale, rd: d.j.sourceReadAt }));
+        // กลับมาอ่านสำเร็จหลังล้ม → สด + ผลสำรองถูกอัปเดต
+        NOW += 130e3; const e2 = await st('rest', 'RAY1440BACK'), lk = db._db.prepare("SELECT at FROM stats_lkg WHERE k = 'gate'").get();
+        ok('[รอบ 14.4] ต้นทางกลับมา → สดทันที ไม่มี stale · ผลสำรองของรถเข้าเป็นเวลาอ่านรอบนี้', e2.s === 200 && !e2.j.stale && e2.j.sourceReadAt.gate && lk && lk.at === NOW && lkgAt, JSON.stringify({ rd: e2.j.sourceReadAt, lk }));
+        // ต้นทางล้มจริงขณะ 2 คำขอรอพร้อมกัน → ยังใช้ผลเดียวกัน (อ่านต้นทาง 1 ครั้ง ไม่ยิงซ้ำเพราะงานถูกแชร์) · ทั้งคู่ได้รหัสของต้นทาง
+        NOW += 130e3; downGid = INC; csvDelay = 150; const rr = _stat.reads.incidents || 0; const [p1, p2] = await Promise.all([st('inc', 'RAY1440PAR1'), st('inc', 'RAY1440PAR2')]); downGid = ''; csvDelay = 0;      // หน่วงต้นทาง 150 ms ให้สองคำขอซ้อนกันจริง
+        ok('[รอบ 14.4] ต้นทางล้มจริงขณะรอพร้อมกัน → อ่านต้นทาง 1 ครั้ง (ไม่ยิงซ้ำ) · ทั้งสองคำขอได้ source-private + ผลสำรอง', (_stat.reads.incidents || 0) - rr === 1 && p1.j.errors.incidents === 'source-private' && p2.j.errors.incidents === 'source-private' && p1.j.stale && p2.j.stale, JSON.stringify({ d: (_stat.reads.incidents || 0) - rr, e1: p1.j.errors, e2: p2.j.errors }));
+        // ไม่มี session → 401 ไม่ส่งข้อมูล แม้มีงานค้างหรือผลสำรอง
+        await _plantInflight(E, 'incidents', dead(), NOW - 1000); const n0 = await st('inc', 'RAY1440NOSESS', '');
+        ok('[รอบ 14.4] ไม่มี session → 401 ไม่มีข้อมูล/ผลสำรอง (ตรวจสิทธิ์ก่อนแตะแหล่ง)', n0.s === 401 && !n0.j.incidents && !n0.j.stale, JSON.stringify(n0.j));
+      } finally { console.error = ce; downGid = ''; csvDelay = 0; } }
   _reset(); }
 console.log('รวม ' + n + ' ข้อ · ไม่ผ่าน ' + fails + ' (ทั้งหมดเป็นการทดสอบ local ด้วยของจำลอง)'); process.exit(fails ? 1 : 0);

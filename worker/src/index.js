@@ -7,7 +7,7 @@ const REPO = 'https://raw.githubusercontent.com/trafficoppe/trafficsystem/';
 const COOKIE = '__Host-hub_s';
 const BKK = 7 * 3600e3;
 export class Err extends Error { constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra; } }
-export const WORKER_REV = 'r14.3';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
+export const WORKER_REV = 'r14.4';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
 const SEC = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin', 'x-hub-rev': WORKER_REV };
 // รอบ 14.1: บันทึกข้อผิดพลาดแบบมีโครงสร้าง (ดูได้จาก real-time logs ของ Pages) — ตัด URL/รหัสยาว/ตัวเลขยาว/อีเมลออกก่อนบันทึก · ไม่บันทึก cookie/token/ข้อมูลดิบ/ข้อมูลบุคคล
 const redact = (t) => String(t == null ? '' : t).replace(/https?:\/\/[^\s'")]+/g, '<url>').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>').replace(/[A-Za-z0-9_-]{24,}/g, '<id>').replace(/\d{6,}/g, '<n>');
@@ -204,7 +204,7 @@ export function parseCsv(text) {
 const memo = new Map();                       // แคชในหน่วยความจำของเครื่องที่รับคำขอ (ไม่ส่งไปเบราว์เซอร์ทั้งชุด)
 const inflight = new Map();                   // รอบ 12: คำขอที่กำลังอ่านแหล่งเดียวกันอยู่ใช้ Promise เดียวกัน (ล้างทั้งเมื่อสำเร็จและผิดพลาด)
 export const _stat = { reads: {} };           // นับจำนวนครั้งที่อ่านต้นทางจริงต่อแหล่ง (ใช้ในชุดทดสอบ)
-const SRC_TIMEOUT = 25e3;
+const SRC_TIMEOUT = 25e3, INFLIGHT_MAX = SRC_TIMEOUT + 5e3;      // รอบ 14.4: งานอ่านที่เก่ากว่านี้ถือว่าค้าง (อ่านจริงต้องจบหรือหมดเวลาภายใน 25 วินาที)
 // รอบ 13: คีย์ของ memo/inflight = ชื่อแหล่ง + รุ่นค่าตั้งของแหล่งนั้น (Sheet/gid · ช่องทางอ่าน · ตัวกลางที่ตั้งล่าสุด) — ไม่มีค่าลับในคีย์
 //   เปลี่ยนค่าตั้งบนเครื่องเดิม → คีย์ใหม่ อ่านใหม่ทันที · งานอ่านของค่าตั้งเดิมที่จบทีหลังเขียนได้แค่คีย์เดิม (ไม่ทับของใหม่) · คีย์เก่าของแหล่งเดียวกันถูกลบตอนค้นครั้งถัดไป
 async function srcKey(env, key, deps) {
@@ -218,10 +218,29 @@ async function table(env, key, deps, maxAge = 120e3) {
   for (const k of memo.keys()) if (k !== mk && k.startsWith(key + '|')) memo.delete(k);      // ค่าตั้งเดิมของแหล่งนี้ ไม่ใช้แล้ว
   const tm = deps.tm, t0 = Date.now(), lap = (how) => (v) => { if (tm) { tm.src += Date.now() - t0; tm.how = tm.how ? tm.how + '+' + how : how; } return v; };      // รอบ 14·P1: เวลาอ่านแหล่ง (Server-Timing)
   const hit = memo.get(mk); if (hit && now - hit.at >= 0 && now - hit.at < maxAge) return lap('memo')(hit);
-  const cur = inflight.get(mk); if (cur) return cur.then(lap('wait'));
-  const p = readTable(env, key, deps, mk, cfg).finally(() => { if (inflight.get(mk) === p) inflight.delete(mk); });
-  inflight.set(mk, p); return p.then(lap('read'));
+  // รอบ 14.4: งานอ่านที่ค้างอยู่ผูกกับ “คำขอที่สร้าง” (Workers runtime) — ถ้าคำขอนั้นจบ/ถูกยกเลิกก่อนอ่านเสร็จ (เช่น ผู้ใช้ปิดแท็บระหว่างโหลด)
+  //   Promise นั้นจะไม่มีวัน settle และคำขออื่นที่รอจะได้ Error “This promise was created by a request that has since ended…” ทันที
+  //   เดิม: รายการค้างอยู่ใน inflight ตลอดอายุเครื่อง → ทุกแหล่งบนเครื่องนั้นล้ม (internal) จนเครื่องถูกรีไซเคิล (ยืนยันจาก diag_log 8 ธ.ค. 2569)
+  //   ตอนนี้: รอร่วมได้เฉพาะงานที่ยังไม่เก่ากว่าเวลาจำกัดการอ่าน · ถ้างานของคำขออื่นล้มแบบไม่ใช่ข้อผิดพลาดของต้นทาง → ทิ้งรายการนั้นแล้วอ่านเองครั้งเดียว
+  const cur = inflight.get(mk);
+  if (cur) {
+    if (cur.owner === deps) return cur.p.then(lap('wait'));
+    if (now - cur.at >= 0 && now - cur.at < INFLIGHT_MAX) {
+      try { return lap('wait')(await cur.p); }
+      catch (e) {
+        if (e instanceof Err) throw e;                                     // ต้นทางล้มจริงในรอบที่กำลังอ่าน → ใช้ผลเดียวกัน (ไม่ยิงซ้ำ)
+        if (inflight.get(mk) === cur) inflight.delete(mk);
+        logErr('inflight-abandoned', { part: key, stage: 'source-wait' }, e, env, deps);      // หลักฐาน: งานของคำขออื่นใช้ไม่ได้ → อ่านเอง
+      }
+    } else if (inflight.get(mk) === cur) { inflight.delete(mk); logErr('inflight-stale', { part: key, stage: 'source-wait' }, new Error('inflight older than read limit'), env, deps); }
+  }
+  const ent = { at: now, owner: deps, p: null };
+  ent.p = readTable(env, key, deps, mk, cfg).finally(() => { if (inflight.get(mk) === ent) inflight.delete(mk); });
+  inflight.set(mk, ent);
+  if (deps.waitUntil) { try { deps.waitUntil(ent.p.catch(() => {})); } catch (x) { /* ไม่มี waitUntil ก็อ่านต่อได้ */ } }      // อ่านให้จบแม้ผู้ใช้ปิดหน้า (ลดโอกาสงานค้าง)
+  return ent.p.then(lap('read'));
 }
+export const _plantInflight = (env, key, p, at, owner) => srcKey(env, key, { now: () => at }).then(({ mk }) => { inflight.set(mk, { at, owner: owner || {}, p }); });      // ทดสอบเท่านั้น: จำลองงานค้างของคำขออื่น
 async function readTable(env, key, deps, mk, cfg) {
   const src = SOURCES(env)[key]; if (!src || !src[0]) throw new Err(503, 'source-not-configured');
   _stat.reads[key] = (_stat.reads[key] || 0) + 1;
@@ -624,9 +643,10 @@ async function img(request, env, deps, auth) {
   const ck = new Request('https://img-cache.mu-traffic-hub.internal/v' + ver + '/' + id + '/' + w), cache = deps.cache;
   if (cache) { const hitC = await cache.match(ck); if (hitC) return new Response(hitC.body, { status: 200, headers: H(hitC.headers.get('content-type') || 'image/jpeg', 'cache') }); }
   // รอบ 12: ภาพเดียวกัน (รหัส+ขนาด) ที่กำลังโหลดอยู่ใช้งานเดียวกัน · งานโหลด+เก็บแคชผูกกับ waitUntil — ผู้ใช้เลื่อน/เปลี่ยนหน้าระหว่างรอ ภาพก็ยังเข้าแคชไว้ใช้ครั้งถัดไป
-  let job = imgInflight.get(ck.url);
-  if (!job) {
-    job = (async () => {
+  // รอบ 14.4: เหมือน table() — งานของคำขออื่นที่จบไปแล้วหรือค้างเกินเวลา ไม่รอร่วม (อ่านเอง)
+  let ent = imgInflight.get(ck.url);
+  if (ent && ent.owner !== deps && !(deps.now() - ent.at >= 0 && deps.now() - ent.at < INFLIGHT_MAX)) { if (imgInflight.get(ck.url) === ent) imgInflight.delete(ck.url); ent = null; }
+  const start = () => { const e2 = { at: deps.now(), owner: deps, p: null }; e2.p = (async () => {
     let body = null, ct = '', via = 'public', status = 0;
     const viaPublic = async () => { try { const r = await deps.fetch('https://drive.google.com/thumbnail?id=' + id + '&sz=w' + w, { redirect: 'follow', signal: AbortSignal.timeout(15e3) }); status = r.status; ct = r.headers.get('content-type') || ''; if (r.ok && /^image\//.test(ct)) { body = await r.arrayBuffer(); via = 'public'; } } catch (e) { status = -1; } };
     const viaRelay = async () => {
@@ -652,10 +672,14 @@ async function img(request, env, deps, auth) {
     if (cache) { try { await cache.put(ck, new Response(body.slice(0), { headers: { 'content-type': ct, 'cache-control': 'public, max-age=604800' } })); } catch (e) { /* แคชเป็นส่วนเสริม */ } }
       return { body, ct, via };
     })();
-    imgInflight.set(ck.url, job); const done = () => { if (imgInflight.get(ck.url) === job) imgInflight.delete(ck.url); }; job.then(done, done);
-    if (deps.waitUntil) deps.waitUntil(job.catch(() => {}));
-  }
-  const got = await job;
+    imgInflight.set(ck.url, e2); const done = () => { if (imgInflight.get(ck.url) === e2) imgInflight.delete(ck.url); }; e2.p.then(done, done);
+    if (deps.waitUntil) deps.waitUntil(e2.p.catch(() => {}));
+    return e2; };
+  if (!ent) ent = start();
+  let got; try { got = await ent.p; } catch (e) {
+    if (e instanceof Err || ent.owner === deps) throw e;
+    if (imgInflight.get(ck.url) === ent) imgInflight.delete(ck.url);
+    logErr('inflight-abandoned', { part: 'img', stage: 'img-wait' }, e, env, deps); got = await start().p; }
   return new Response(got.body.slice(0), { status: 200, headers: H(got.ct, got.via) });
 }
 // ลงทะเบียนตัวกลาง 2 ขั้น (ไม่แตะตัวกลางที่ทำงานอยู่จนกว่าตัวใหม่ผ่านการตรวจ):

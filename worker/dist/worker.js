@@ -444,7 +444,7 @@ var Err = class extends Error {
     this.extra = extra;
   }
 };
-var WORKER_REV = "r14.3";
+var WORKER_REV = "r14.4";
 var SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin", "x-hub-rev": WORKER_REV };
 var redact = (t) => String(t == null ? "" : t).replace(/https?:\/\/[^\s'")]+/g, "<url>").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "<email>").replace(/[A-Za-z0-9_-]{24,}/g, "<id>").replace(/\d{6,}/g, "<n>");
 var DIAG_ROUTES = /* @__PURE__ */ new Set(["/api/stats", "/api/data", "/api/img", "/api/chat", "/api/me", "/api/login", "/api/logout", "/api/roster", "/api/health", "/api/relay"]);
@@ -805,6 +805,7 @@ var memo = /* @__PURE__ */ new Map();
 var inflight = /* @__PURE__ */ new Map();
 var _stat = { reads: {} };
 var SRC_TIMEOUT = 25e3;
+var INFLIGHT_MAX = SRC_TIMEOUT + 5e3;
 async function srcKey(env, key, deps) {
   const src = SOURCES(env)[key] || [], cfg = PRIVATE_SRC.has(key) ? await relayCfg(env, deps) : null;
   const via = PRIVATE_SRC.has(key) ? "relay:" + (cfg ? cfg.rev : "none") : GVIZ_SRC.has(key) ? "gviz:a-f" : env.HUB_GS_URL && env.HUB_SHARED_SECRET ? "hubdata:" + env.HUB_GS_URL : "csv";
@@ -826,13 +827,38 @@ async function table(env, key, deps, maxAge = 12e4) {
   const hit2 = memo.get(mk);
   if (hit2 && now - hit2.at >= 0 && now - hit2.at < maxAge) return lap("memo")(hit2);
   const cur = inflight.get(mk);
-  if (cur) return cur.then(lap("wait"));
-  const p = readTable(env, key, deps, mk, cfg).finally(() => {
-    if (inflight.get(mk) === p) inflight.delete(mk);
+  if (cur) {
+    if (cur.owner === deps) return cur.p.then(lap("wait"));
+    if (now - cur.at >= 0 && now - cur.at < INFLIGHT_MAX) {
+      try {
+        return lap("wait")(await cur.p);
+      } catch (e) {
+        if (e instanceof Err) throw e;
+        if (inflight.get(mk) === cur) inflight.delete(mk);
+        logErr("inflight-abandoned", { part: key, stage: "source-wait" }, e, env, deps);
+      }
+    } else if (inflight.get(mk) === cur) {
+      inflight.delete(mk);
+      logErr("inflight-stale", { part: key, stage: "source-wait" }, new Error("inflight older than read limit"), env, deps);
+    }
+  }
+  const ent = { at: now, owner: deps, p: null };
+  ent.p = readTable(env, key, deps, mk, cfg).finally(() => {
+    if (inflight.get(mk) === ent) inflight.delete(mk);
   });
-  inflight.set(mk, p);
-  return p.then(lap("read"));
+  inflight.set(mk, ent);
+  if (deps.waitUntil) {
+    try {
+      deps.waitUntil(ent.p.catch(() => {
+      }));
+    } catch (x) {
+    }
+  }
+  return ent.p.then(lap("read"));
 }
+var _plantInflight = (env, key, p, at, owner) => srcKey(env, key, { now: () => at }).then(({ mk }) => {
+  inflight.set(mk, { at, owner: owner || {}, p });
+});
 async function readTable(env, key, deps, mk, cfg) {
   const src = SOURCES(env)[key];
   if (!src || !src[0]) throw new Err(503, "source-not-configured");
@@ -1679,9 +1705,14 @@ async function img(request, env, deps, auth) {
     const hitC = await cache.match(ck);
     if (hitC) return new Response(hitC.body, { status: 200, headers: H(hitC.headers.get("content-type") || "image/jpeg", "cache") });
   }
-  let job = imgInflight.get(ck.url);
-  if (!job) {
-    job = (async () => {
+  let ent = imgInflight.get(ck.url);
+  if (ent && ent.owner !== deps && !(deps.now() - ent.at >= 0 && deps.now() - ent.at < INFLIGHT_MAX)) {
+    if (imgInflight.get(ck.url) === ent) imgInflight.delete(ck.url);
+    ent = null;
+  }
+  const start = () => {
+    const e2 = { at: deps.now(), owner: deps, p: null };
+    e2.p = (async () => {
       let body = null, ct = "", via = "public", status = 0;
       const viaPublic = async () => {
         try {
@@ -1746,15 +1777,25 @@ async function img(request, env, deps, auth) {
       }
       return { body, ct, via };
     })();
-    imgInflight.set(ck.url, job);
+    imgInflight.set(ck.url, e2);
     const done = () => {
-      if (imgInflight.get(ck.url) === job) imgInflight.delete(ck.url);
+      if (imgInflight.get(ck.url) === e2) imgInflight.delete(ck.url);
     };
-    job.then(done, done);
-    if (deps.waitUntil) deps.waitUntil(job.catch(() => {
+    e2.p.then(done, done);
+    if (deps.waitUntil) deps.waitUntil(e2.p.catch(() => {
     }));
+    return e2;
+  };
+  if (!ent) ent = start();
+  let got;
+  try {
+    got = await ent.p;
+  } catch (e) {
+    if (e instanceof Err || ent.owner === deps) throw e;
+    if (imgInflight.get(ck.url) === ent) imgInflight.delete(ck.url);
+    logErr("inflight-abandoned", { part: "img", stage: "img-wait" }, e, env, deps);
+    got = await start().p;
   }
-  const got = await job;
   return new Response(got.body.slice(0), { status: 200, headers: H(got.ct, got.via) });
 }
 var RELAY_URL_RX = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+\/|macros\/)s\/[-\w]{20,120}\/exec$/;
@@ -2061,6 +2102,7 @@ export {
   WORKER_REV,
   _coldImg,
   _coldIsolate,
+  _plantInflight,
   _reset,
   _stat,
   awAggregate,

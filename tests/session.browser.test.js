@@ -425,7 +425,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     await pg.evaluate(() => { document.querySelector('#banner details').open = true; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } }); });
     await pg.click('#banner .banner-rep button'); await pg.waitForTimeout(300);
     const rep = await pg.evaluate(() => { const ta = document.querySelector('#banner .banner-rep textarea'); return { ta: ta ? ta.value : '', sel: ta ? ta.selectionEnd - ta.selectionStart : 0, msg: (document.querySelector('#banner .banner-rep-msg') || {}).textContent || '' }; });
-    ok('[รอบ 14.2] “คัดลอกรายงานปัญหา” (clipboard ใช้ไม่ได้) → แสดงข้อความให้เลือกเอง · มีเวลาพร้อมเขตเวลา/หน้า/รุ่นหน้าเว็บ+บริการ/แหล่ง/HTTP/code/stage/ref/สถานะที่แสดง · ไม่มีชื่อผู้ใช้', /เวลาไทย UTC\+7/.test(rep.ta) && /หน้า: #dashboard/.test(rep.ta) && /รุ่นบริการ: r14\.3/.test(rep.ta) && /- รายงานเหตุการณ์: แสดง .* · HTTP 200 · code source-timeout · stage source · ref dev\w+/.test(rep.ta) && rep.sel === rep.ta.length && rep.sel > 0 && !/ผู้ใช้สมมติ|0123/.test(rep.ta) && /เลือกไว้แล้ว/.test(rep.msg), rep.ta);
+    ok('[รอบ 14.2] “คัดลอกรายงานปัญหา” (clipboard ใช้ไม่ได้) → แสดงข้อความให้เลือกเอง · มีเวลาพร้อมเขตเวลา/หน้า/รุ่นหน้าเว็บ+บริการ/แหล่ง/HTTP/code/stage/ref/สถานะที่แสดง · ไม่มีชื่อผู้ใช้', /เวลาไทย UTC\+7/.test(rep.ta) && /หน้า: #dashboard/.test(rep.ta) && /รุ่นบริการ: r14\.4/.test(rep.ta) && /- รายงานเหตุการณ์: แสดง .* · HTTP 200 · code source-timeout · stage source · ref dev\w+/.test(rep.ta) && rep.sel === rep.ta.length && rep.sel > 0 && !/ผู้ใช้สมมติ|0123/.test(rep.ta) && /เลือกไว้แล้ว/.test(rep.msg), rep.ta);
     // เน็ตหลุด → “เชื่อมต่อบริการไม่สำเร็จ” + ไม่มีรหัสอ้างอิง (ไม่สร้างรหัสเอง) · กลับมา → คำเตือนหาย
     await M.ctx.setOffline(true); await pg.evaluate(() => { window.__hub.live(); }); await pg.waitForTimeout(1200); const d4 = await det();
     await M.ctx.setOffline(false); await refresh(); const d5 = await det();
@@ -479,13 +479,18 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   { const n0 = log.api.filter((a) => a === 'POST /api/chat').length; await page.fill('#chatPanel textarea', 'สวัสดีครับ'); await page.keyboard.press('Enter'); await page.waitForTimeout(900);
     const t = await page.evaluate(() => (Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop() || {}).textContent || '');
     ok('[รอบ 14·P2] ทักทาย → ตอบทันทีจากเมนูของระบบ (ไม่ใช้ AI/ไม่อ่านแหล่ง) + มีปุ่ม “สรุปช่วงที่กำลังดู”', /ไม่ได้ใช้ AI และไม่ได้อ่านแหล่งข้อมูล/.test(t) && /สรุปช่วงที่กำลังดู/.test(t) && !/คำตอบจากบริการ AI จำลอง/.test(t) && log.api.filter((a) => a === 'POST /api/chat').length === n0 + 1, t.slice(0, 200)); }
-  await page.click('#chatPanel .chat-m.ai:last-child .chat-act button'); await page.waitForFunction(() => /^สรุป /.test((Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop() || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
-  { const sm = await page.evaluate(() => { const m = Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop(); return { n: m.querySelectorAll('.chat-sum li').length, tags: m.querySelectorAll('.ev-tag').length, meta: (m.querySelector('.chat-src') || {}).textContent || '', act: (m.querySelector('.chat-act a[href^="#traffic"]') || {}).getAttribute ? m.querySelector('.chat-act a[href^="#traffic"]').getAttribute('href') : '' }; });
+  { // รอบ 14.4: “สรุปช่วงที่กำลังดู” ขึ้นกับเดือนปัจจุบัน → ทดสอบในหน้าแยกที่ตรึงเวลาเบราว์เซอร์ 20 พ.ย. 2569 10:00 น. (ข้อมูลจำลองมี ต.ค.–พ.ย.) ไม่ขึ้นกับวันที่รัน
+    const SM = await mk(), sp = SM.page; await sp.clock.setFixedTime(new Date('2026-11-20T03:00:00Z'));
+    await sp.goto(BASE + '/#dashboard'); await sp.waitForSelector('#loginView'); await login(sp, '0123'); await sp.waitForSelector('#userBox'); await sp.waitForTimeout(1500);
+    await sp.click('#chatFab'); await sp.waitForTimeout(300); await sp.fill('#chatPanel textarea', 'สวัสดีครับ'); await sp.keyboard.press('Enter'); await sp.waitForTimeout(900);
+  await sp.click('#chatPanel .chat-m.ai:last-child .chat-act button'); await sp.waitForFunction(() => /^สรุป /.test((Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop() || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  { const sm = await sp.evaluate(() => { const m = Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop(); return { n: m.querySelectorAll('.chat-sum li').length, tags: m.querySelectorAll('.ev-tag').length, meta: (m.querySelector('.chat-src') || {}).textContent || '', act: (m.querySelector('.chat-act a[href^="#traffic"]') || {}).getAttribute ? m.querySelector('.chat-act a[href^="#traffic"]').getAttribute('href') : '' }; });
     ok('[รอบ 14·P2] “สรุปช่วงที่กำลังดู” → 3–5 ประเด็น + ป้ายความสด + ปุ่มดูรายการเหตุการณ์ตามช่วง · ระบุว่าคำนวณจากข้อมูลโดยตรง (ไม่ใช้ AI)', sm.n >= 3 && sm.n <= 5 && sm.tags >= 1 && /คำนวณจากข้อมูลโดยตรง/.test(sm.meta) && /^#traffic\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/.test(sm.act), JSON.stringify(sm));
-    await shot(page, '05b_chat_summary_MOCK');
-    if (sm.act) { await page.click('#chatPanel .chat-m.ai:last-child .chat-act a[href^="#traffic"]'); await page.waitForSelector('.incb-ctl input[type=date]', { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(400);
-      const d = await page.evaluate(() => Array.from(document.querySelectorAll('.incb-ctl input[type=date]')).map((i) => i.value)), q = sm.act.split('?')[1].split('&').map((x) => x.split('=')[1]);
+    await shot(sp, '05b_chat_summary_MOCK');
+    if (sm.act) { await sp.click('#chatPanel .chat-m.ai:last-child .chat-act a[href^="#traffic"]'); await sp.waitForSelector('.incb-ctl input[type=date]', { timeout: 8000 }).catch(() => {}); await sp.waitForTimeout(400);
+      const d = await sp.evaluate(() => Array.from(document.querySelectorAll('.incb-ctl input[type=date]')).map((i) => i.value)), q = sm.act.split('?')[1].split('&').map((x) => x.split('=')[1]);
       ok('[รอบ 14·P2] กดปุ่มดูต่อ → หน้ารายงานเหตุการณ์ตั้งช่วงวันที่ตามปุ่ม (จำกัดในช่วงที่มีข้อมูล)', d.length === 2 && d[0] >= q[0] && d[1] <= q[1] && d[0] <= d[1], JSON.stringify({ d, q })); } }
+    await SM.ctx.close(); }
   await shot(page, '05_chat_MOCK_AI'); await page.keyboard.press('Escape');
 
   // ---------- รอบ 13: race ของข้อมูลสดข้ามรุ่น Login ----------
