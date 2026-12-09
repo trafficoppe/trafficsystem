@@ -57,13 +57,14 @@ export function applyLive(stats, extra, live) {
   ['incidentsDaily', 'lostfoundDaily'].forEach((k) => { if (live[k]) X[k] = Object.assign(X[k] || {}, live[k]); });
   if (live.lostfoundStatus && X.lostfoundStatus) Object.assign(X.lostfoundStatus, live.lostfoundStatus);
   if (live.anywheel) { X.anywheel = Object.assign({}, X.anywheel || {}, live.anywheel, { snapshot: false }); if (RD.anywheel) L.topics.anywheel = RD.anywheel; }      // รอบ 14.3: Anywheel จากต้นทาง (สด หรือผลอ่านสำเร็จล่าสุด) แทนไฟล์สรุป
+  if (live.cctv) { M.cctv = Object.assign({}, M.cctv || {}, live.cctv, { snapshot: false }); if (RD.cctv) L.topics.cctv = RD.cctv; }      // รอบ 14.5: CCTV จากต้นทาง (ผ่านตัวกลาง) — สด หรือผลอ่านสำเร็จล่าสุด
   const vr = M.vehicleRegistration;
   if (vr) { if (live.studentMoto) { vr.rows['นักศึกษา – รถจักรยานยนต์'] = live.studentMoto.registrations; vr.studentMoto = live.studentMoto; L.topics.vehicle = live.studentMoto.checkedAt; } else if (e.studentMoto) vr.studentMotoErr = e.studentMoto; }
   if (live.ruenthai) { const r = live.ruenthai, rs = X.ruenthaiSurvey || (X.ruenthaiSurvey = {}); rs.total = r.surveys; rs.daily = r.daily; rs.from = r.range.from; rs.to = r.range.to; rs.updated = r.lastEntry; rs.checkedAt = r.checkedAt; rs.live = r; L.topics.ruenthai = r.checkedAt; }
   else if (e.ruenthai && X.ruenthaiSurvey) X.ruenthaiSurvey.liveErr = e.ruenthai;
   return L;
 }
-const WHY = { 'relay-not-configured': 'ยังไม่ได้ติดตั้งตัวกลางอ่านไฟล์ของเจ้าของ', 'relay-login-required': 'ตัวกลางยังไม่ได้ Deploy แบบเปิดให้บริการเรียกได้', 'relay-forbidden': 'ค่าลับของตัวกลางไม่ตรง', 'relay-timeout': 'ตัวกลางตอบช้าเกินกำหนด', 'relay-source-forbidden': 'บัญชีที่ติดตั้งตัวกลางเปิด Sheet นี้ไม่ได้',
+const WHY = { 'relay-unknown-source': 'ตัวกลางอ่านไฟล์ของเจ้าของยังเป็นรุ่นเดิม (ต้องอัปเดตเป็น r14 จึงอ่านข้อมูลนี้ได้)', 'relay-not-configured': 'ยังไม่ได้ติดตั้งตัวกลางอ่านไฟล์ของเจ้าของ', 'relay-login-required': 'ตัวกลางยังไม่ได้ Deploy แบบเปิดให้บริการเรียกได้', 'relay-forbidden': 'ค่าลับของตัวกลางไม่ตรง', 'relay-timeout': 'ตัวกลางตอบช้าเกินกำหนด', 'relay-source-forbidden': 'บัญชีที่ติดตั้งตัวกลางเปิด Sheet นี้ไม่ได้',
   'source-unreachable': 'ติดต่อแหล่งข้อมูลไม่ได้', 'source-error': 'แหล่งข้อมูลตอบผิดรูปแบบ', 'source-schema': 'หัวคอลัมน์ต้นทางเปลี่ยน', 'source-not-configured': 'ยังไม่ได้ตั้งค่าแหล่งข้อมูล' };
 const why = (c) => WHY[c] || ('อ่านไม่สำเร็จ (' + c + ')');
 const topObj = (o, k, u) => Object.keys(o || {}).sort((a, b) => o[b] - o[a]).slice(0, k || 8).map((x) => x + ' ' + n(o[x]) + (u ? ' ' + u : '')).join(', ');
@@ -127,7 +128,11 @@ export function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     add('รถเข้ามหาวิทยาลัยและหมวกนิรภัย', 'วันนี้ ' + dTh(today), d ? 'รถยนต์เข้า ' + n(d.cars) + ' คัน, รถจักรยานยนต์เข้า ' + n(d.motorcycles) + ' คัน, ไม่สวมหมวก ' + n(d.noHelmet) + ' ราย' : 'ยังไม่มีข้อมูลของวันนี้ — วันล่าสุดที่มีข้อมูลคือ ' + dTh(last.date) + ' (รถยนต์ ' + n(last.cars) + ' คัน, รถจักรยานยนต์ ' + n(last.motorcycles) + ' คัน, ไม่สวมหมวก ' + n(last.noHelmet) + ' ราย)', asOf);
   }
   const c = M.cctv;
-  if (c && c.monthly && use.has('cctv')) { src.cctv = 'คำขอดูกล้อง CCTV'; c.monthly.forEach((r) => add('คำขอดูกล้อง CCTV (ส่วนกลาง)', mTh(r.month), n(r.count) + ' คำขอ', dTh(c.updated))); add('คำขอดูกล้อง CCTV (ส่วนกลาง)', 'ทั้งหมดที่มีข้อมูล', n(c.total) + ' คำขอ · ไม่มีข้อมูลยืนยันของ MLC, LA, PMH', dTh(c.updated)); }
+  if (c && c.monthly && use.has('cctv')) { src.cctv = 'คำขอดูกล้อง CCTV';      // รอบ 14.5: เวลาอ้างอิง = เวลาอ่านต้นทาง (สด) หรือเวลาทำไฟล์สรุป — ไม่ใช่วันที่คำขอล่าสุด
+    const cAt = dTh(LI.topics && LI.topics.cctv ? LI.topics.cctv : c.readAt || c.checkedAt || c.updated), kv = (o) => Object.keys(o || {}).filter((k) => o[k]).map((k) => k + ' ' + n(o[k])).join(', ');
+    c.monthly.slice(-12).forEach((r) => add('คำขอดูกล้อง CCTV', mTh(r.month), n(r.count) + ' คำขอ' + (r.byStatus ? ' (' + kv(r.byStatus) + ')' : ''), cAt));
+    add('คำขอดูกล้อง CCTV', 'ทั้งหมดที่มีข้อมูล', n(c.total) + ' คำขอ' + (c.byStatus ? ' · สถานะ: ' + kv(c.byStatus) : '') + (c.footage ? ' · ผลตรวจภาพ: ' + kv(c.footage) : '') + (c.updated ? ' · คำขอล่าสุด ' + dTh(c.updated) : '')
+      + ((c.byUnit && (c.byUnit.MLC || c.byUnit.LA || c.byUnit.PMH)) ? ' · มีคำขอของ MLC/LA/PMH' : ' · ทั้งหมดเป็นพื้นที่ส่วนกลาง (ยังไม่มีคำขอของ MLC, LA, PMH)'), cAt); }
   const aw = X.anywheel;
   if (aw && aw.monthly && use.has('anywheel')) {      // รอบ 14.3: ตัวเลขคิดด้วยโค้ด (รวมทศนิยมก่อนปัด) · แยกเวลาอ่านต้นทางออกจากวันที่ข้อมูลล่าสุด
     src.anywheel = 'จักรยาน Anywheel'; const awAt = dTh(LI.topics && LI.topics.anywheel ? LI.topics.anywheel : aw.readAt || aw.checkedAt || aw.updated), km = (v) => n(Math.round(v || 0));      // awAt = เวลาอ่านต้นทาง (สด) หรือเวลาทำไฟล์สรุป — ไม่ใช่วันที่ข้อมูลล่าสุด
@@ -156,7 +161,7 @@ export function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
       add('ลานจอดรถเรือนไทย (อ่านสด)', 'แยกตามหมวด (หน่วย: แบบสำรวจ ยกเว้นประเภทรถเป็นช่องที่กรอก)', 'กลุ่ม: ' + topObj(R.byGroup, 8, 'ฉบับ') + ' · ประเภทผู้ใช้: ' + topObj(R.bySubType, 8, 'ฉบับ') + ' · ประเภทรถ (นับช่องประเภทรถที่กรอก): ' + topObj(R.byCarType, 8, 'ช่อง') + ' · สถานะกล้อง LPR (บันทึกต่อแบบสำรวจ จึงนับเป็นฉบับ ไม่ใช่คัน): ' + topObj(R.byLpr, 8, 'ฉบับ') + ' · คณะ/ส่วนงาน (อันดับแรก): ' + topObj(R.byFaculty, 6, 'ฉบับ'), dTh(R.checkedAt)); }
     else add('ลานจอดรถเรือนไทย (ไฟล์สรุป ไม่ใช่ข้อมูลสด' + (rt.liveErr ? ' — อ่านสดไม่สำเร็จ: ' + why(rt.liveErr) : '') + ')', dTh(rt.from) + ' – ' + dTh(rt.to), 'แบบสำรวจที่ส่งเข้ามา ' + n(rt.total) + ' ฉบับ — ไม่ใช่จำนวนรถและไม่ใช่ยอดอนุมัติ · ไฟล์สรุปไม่มีจำนวนรถหรือการแยกกลุ่ม', dTh(rt.checkedAt)); }
   // รอบ 14·P2: หัวข้อที่มีเฉพาะไฟล์สรุปรายเดือน — ถ้าไม่มีเดือนปัจจุบัน บอกชัดว่ายังไม่มี (กันโมเดลเดา/ใช้เดือนอื่นแทน)
-  [['cctv', c && c.monthly, 'คำขอดูกล้อง CCTV (ส่วนกลาง)', c && c.updated], ['anywheel', aw && aw.monthly, 'จักรยาน Anywheel', aw && (LI.topics && LI.topics.anywheel || aw.readAt || aw.checkedAt), aw && !aw.snapshot], ['tram', tr && tr.monthly, 'รถรางบริการพิเศษ', tr && tr.updated]].forEach((x) => {
+  [['cctv', c && c.monthly, 'คำขอดูกล้อง CCTV', c && (LI.topics && LI.topics.cctv || c.readAt || c.checkedAt || c.updated), c && c.readAt && !c.snapshot], ['anywheel', aw && aw.monthly, 'จักรยาน Anywheel', aw && (LI.topics && LI.topics.anywheel || aw.readAt || aw.checkedAt), aw && !aw.snapshot], ['tram', tr && tr.monthly, 'รถรางบริการพิเศษ', tr && tr.updated]].forEach((x) => {
     if (!use.has(x[0]) || !x[1] || !x[1].length || x[1].some((r) => r.month === curM)) return;
     add(x[2], 'เดือนนี้ ' + mTh(curM), 'ยังไม่มีข้อมูลของเดือนนี้' + (x[4] ? 'ในต้นทาง' : 'ในไฟล์สรุป') + ' — เดือนล่าสุดที่มีคือ ' + mTh(x[1][x[1].length - 1].month), dTh(x[3])); });
   const others = Object.keys(TOPICS).filter((k) => !use.has(k));
@@ -183,7 +188,7 @@ export function numbersOk(reply, factsText, question) {
 
 // ================= รอบ 14 · P2: ผู้ช่วย AI เลือกข้อมูลก่อนเรียกโมเดล · หลักฐาน/ความสด · ปุ่มดูต่อ · สรุปช่วงที่กำลังดู =================
 // หัวข้อ → ส่วนของสถิติสดที่ต้องอ่าน (ส่วนอื่นใช้ไฟล์สรุปที่แนบกับเว็บ ไม่ต้องอ่านต้นทาง) · ผู้ใช้/โมเดลเลือก SQL/URL/Sheet เองไม่ได้
-export const TOPIC_PARTS = { incidents: ['incidents'], lostfound: ['lostfound', 'lostfoundYear'], gate: ['gate'], vehicle: ['studentMoto'], ruenthai: ['ruenthai'], anywheel: ['anywheel'] };
+export const TOPIC_PARTS = { cctv: ['cctv'], incidents: ['incidents'], lostfound: ['lostfound', 'lostfoundYear'], gate: ['gate'], vehicle: ['studentMoto'], ruenthai: ['ruenthai'], anywheel: ['anywheel'] };
 export function partsFor(topics) { const s = new Set(); topics.forEach((t) => (TOPIC_PARTS[t] || []).forEach((p) => s.add(p))); return [...s]; }
 export function topicsForChat(q, recentUser) { const t = topicsOf(String(q || '') + ' ' + String(recentUser || '')); return t.length ? t : CORE.slice(); }
 // คำทักทาย/ขอบคุณ/ถามเมนู ที่ไม่มีหัวข้อและไม่มีตัวเลข → ตอบจากโค้ด ไม่อ่านแหล่ง ไม่เรียกโมเดล
@@ -218,10 +223,10 @@ export function actionsFor(topics, q, ctx, nowMs) {
 }
 // หลักฐาน/ความสดรายหัวข้อ — คำเดียวกับป้ายสถานะบนหน้าเว็บ: live = ข้อมูลสด (อ่านจากต้นทางเมื่อ …) · stale = ผลที่อ่านสำเร็จล่าสุด (รอบล่าสุดอ่านไม่สำเร็จ) · snapshot = ไฟล์สรุป (ข้อมูลถึง …)
 const EV_NAME = { incidents: 'รายงานเหตุการณ์', lostfound: 'Lost & Found', gate: 'รถเข้าและหมวกนิรภัย', cctv: 'คำขอดูกล้อง CCTV', anywheel: 'จักรยาน Anywheel', tram: 'รถรางบริการพิเศษ', guard: 'ความพึงพอใจ รปภ.', vehicle: 'ทะเบียนยานพาหนะ', ops: 'ทะเบียนของงานจราจร', ruenthai: 'ลานจอดเรือนไทย' };
-const EV_PART = { incidents: 'incidents', lostfound: 'lostfoundYear', gate: 'gate', vehicle: 'studentMoto', ruenthai: 'ruenthai', anywheel: 'anywheel' };
+const EV_PART = { cctv: 'cctv', incidents: 'incidents', lostfound: 'lostfoundYear', gate: 'gate', vehicle: 'studentMoto', ruenthai: 'ruenthai', anywheel: 'anywheel' };
 export function evidenceFor(topics, stats, extra, liveInfo) {
   const M = (stats && stats.modules) || {}, X = extra || {}, LI = liveInfo || { topics: {}, errors: {} }, d = (s) => (s ? dTh(String(s).slice(0, 16).replace('T', ' ')) : '');
-  const snapAt = { incidents: M.incidents && M.incidents.updated, lostfound: M.lostfound && M.lostfound.updated, gate: M.gate && M.gate.updated, cctv: M.cctv && M.cctv.updated, anywheel: X.anywheel && X.anywheel.updated, tram: X.tram && X.tram.updated,
+  const snapAt = { incidents: M.incidents && M.incidents.updated, lostfound: M.lostfound && M.lostfound.updated, gate: M.gate && M.gate.updated, cctv: M.cctv && (M.cctv.checkedAt || M.cctv.updated), anywheel: X.anywheel && X.anywheel.updated, tram: X.tram && X.tram.updated,
     guard: M.guardSatisfaction && M.guardSatisfaction.central && M.guardSatisfaction.central.updated, vehicle: M.vehicleRegistration && M.vehicleRegistration.updated, ops: X.opsCheck && X.opsCheck.checkedAt, ruenthai: X.ruenthaiSurvey && (X.ruenthaiSurvey.updated || X.ruenthaiSurvey.checkedAt) };
   return topics.map((t) => { const p = EV_PART[t], st = p && LI.stale && LI.stale[p];
     if (st) return { topic: t, name: EV_NAME[t], freshness: 'stale', at: d(st.at), text: 'ผลที่อ่านสำเร็จล่าสุดเมื่อ ' + d(st.at) + ' · รอบล่าสุดอ่านไม่สำเร็จ' };

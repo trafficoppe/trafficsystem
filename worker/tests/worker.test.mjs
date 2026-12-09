@@ -3,7 +3,7 @@
 // ผลที่ผ่านพิสูจน์ตรรกะของโค้ดเท่านั้น ไม่ได้พิสูจน์ว่าบริการที่ Deploy แล้วทำงานกับแหล่งจริง
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
-import { handle, SCHEMA, _reset, parseCsv, parseCidrs, ipNum, normDT, persons, SOURCES, _stat, _coldIsolate, _coldImg, awAggregate, awNotes, WORKER_REV, _plantInflight } from '../src/index.js';
+import { cctvAggregate, handle, SCHEMA, _reset, parseCsv, parseCidrs, ipNum, normDT, persons, SOURCES, _stat, _coldIsolate, _coldImg, awAggregate, awNotes, WORKER_REV, _plantInflight } from '../src/index.js';
 import { awRowsBase, gvizBody, AW_HEAD } from './aw_fixture.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let fails = 0, n = 0; const ok = (name, cond, info) => { n++; if (!cond) fails++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || info === undefined ? '' : ' — ' + info)); };
@@ -35,7 +35,18 @@ const RELAY_URL = 'https://script.google.com/macros/s/MOCKRELAYDEPLOYMENT0000000
 let relaySecret = null, relayHtml = false, relayVer = 'r13', relaySecret2 = null, relay2Down = false; const relayCalls = [];
 const HUBDATA_URL = 'https://script.google.com/macros/s/MOCKHUBDATA00000000000000001/exec', hubDataCalls = [];
 const RELAY_URL2 = 'https://script.google.com/a/macros/mahidol.ac.th/s/MOCKRELAYDEPLOYMENT000000000002/exec';
+const CCTV_HEAD = ['refCode', 'timestamp', 'fname', 'idCard', 'requesterType', 'officerNote', 'status', 'พบภาพ/ไม่พบภาพ', 'footageFound', 'closedDate', 'venue'];
+const cctvRows = () => [CCTV_HEAD,      // รอบ 14.5: ของจำลอง CCTV_Requests (ชื่อ/บัตร/บันทึกเป็นค่าสมมติ — ต้องไม่หลุดออกจากตัวกลาง/บริการ)
+  ['CCTV-20260101-AAA1', '2025-12-31T18:30:00.000Z', 'ชื่อสมมติหนึ่ง', '1100000000001', 'บุคคลทั่วไป', 'บันทึกสมมติ', 'ปิดเคส', 'พบ', '', '2026-01-02', ''],      // UTC 31 ธ.ค. = เวลาไทย 1 ม.ค. 2569
+  ['CCTV-20261111-BBB2', '2026-11-11T13:10:52.950Z', 'ชื่อสมมติสอง', '', 'นักศึกษา', '', 'ปิดเคส', 'พบ', '', '2026-11-12', ''],
+  ['CCTV-20261124-CCC3', '2026-11-24T05:19:29.943Z', '', '', 'บุคลากร', '', 'ปิดเคส', 'ไม่พบ', '', '', 'common'],      // ชื่อ/บัตรว่าง ต้องยังนับ
+  ['CCTV-20261124-CCC3', '2026-11-24T05:19:31.000Z', '', '', 'บุคลากร', '', 'ปิดเคส', 'ไม่พบ', '', '', 'common'],      // เลขอ้างอิงซ้ำ → นับครั้งเดียว
+  ['', '2026-11-25T01:00:00.000Z', 'ชื่อสมมติห้า', '', 'นักศึกษา', '', 'รอดำเนินการ', '', '', '', ''],      // ไม่ใช่คำขอ (ไม่นับ · รายงาน)
+  ['CCTV-20261127-DDD4', '', '', '', 'เจ้าหน้าที่ภายนอก', '', 'รอดำเนินการ', '', '', '', 'common'],      // ไม่มี timestamp → วันที่จากเลขอ้างอิง · ประเภทผู้ขอใหม่
+  ['CCTV-20261205-EEE5', '2026-12-05T03:00:00.000Z', '', '', '', '', '', '', '', '', ''],      // สถานะ/ผล/ประเภทว่าง → ไม่ถือว่าปิดเคส/ไม่พบภาพ
+  ['', '', '', '', '', '', '', '', '', '', '']];
 const RELAY_TABLES = {
+  cctv: cctvRows(),
   studentMoto: [['Timestamp', 'RefCode', 'วิทยาเขต', 'คณะ/สถาบัน/ส่วนงาน', 'ชื่อ-นามสกุล', 'ประเภทนักศึกษา', 'ระดับการศึกษา', 'เบอร์มือถือ', 'ประเภทเครื่องยนต์', 'จำนวนรถ', 'รถ1_ทะเบียน', 'รถ2_ทะเบียน', 'รถ3_ทะเบียน', 'รหัสนักศึกษา'],
     ['6/7/2026, 15:07:04', 'MR-1', 'วิทยาเขตศาลายา', 'คณะสมมติ ก', 'นักศึกษาสมมติ', 'ปริญญาตรี', 'ปริญญาตรี', '0800000000', 'สันดาป', '1', 'กข1234', '', '', '6500000'],
     ['7/7/2026, 10:00:00', 'MR-2', 'วิทยาเขตพญาไท', 'คณะสมมติ ข', 'นักศึกษาสมมติ', '', '', '0800000001', 'ไฟฟ้า', '2', 'กข5678', '', '', '6500001'],
@@ -593,5 +604,46 @@ r = await run('/server/README.md'); const r5 = await run('/../x'); ok('ไฟล
         await _plantInflight(E, 'incidents', dead(), NOW - 1000); const n0 = await st('inc', 'RAY1440NOSESS', '');
         ok('[รอบ 14.4] ไม่มี session → 401 ไม่มีข้อมูล/ผลสำรอง (ตรวจสิทธิ์ก่อนแตะแหล่ง)', n0.s === 401 && !n0.j.incidents && !n0.j.stale, JSON.stringify(n0.j));
       } finally { console.error = ce; downGid = ''; csvDelay = 0; } }
+    // ================= รอบ 14.5: CCTV อ่านสดจาก CCTV_Requests ผ่านตัวกลาง (เดิมเป็นไฟล์สรุป ณ 14 พ.ย. ค้างที่ 11 คำขอ) =================
+    { NOW += 86400e3; _reset(); const sec0 = relaySecret, rv0 = relayVer; relaySecret = 'c'.repeat(64); relayVer = 'r14'; RELAY_TABLES.cctv = cctvRows();
+      const E = ENV({ SHEET_CCTV: 'MOCKCCTV', HUB_RELAY_URL: RELAY_URL, HUB_RELAY_SECRET: relaySecret }), U = (await loginAs('0123')).cookie;
+      const ce = console.error; console.error = () => {};
+      try {
+        const st = async (sc, cookie) => { const x = await handle(req('/api/stats?scope=' + sc, { cookie: cookie === undefined ? U : cookie, ray: 'RAY145' + sc }), E, { fetch: fetchMock, now: () => NOW }); return { s: x.status, j: await x.json() }; };
+        const rc0 = relayCalls.length, a = await st('cctv'), c = a.j.cctv || {}, mo = Object.fromEntries((c.monthly || []).map((r) => [r.month, r]));
+        ok('[รอบ 14.5] CCTV: คำขอ = เลขอ้างอิงไม่ซ้ำ (5) · ซ้ำนับครั้งเดียว · แถวไม่มีเลขอ้างอิงไม่นับ · ชื่อ/บัตรว่างยังนับ · รายงานคุณภาพครบ',
+          a.s === 200 && c.total === 5 && c.quality.rowsTotal === 7 && c.quality.duplicateRef === 1 && c.quality.noRef === 1 && c.quality.dateFromRef === 1 && c.quality.noDate === 0, JSON.stringify(c.quality) + ' total=' + c.total);
+        ok('[รอบ 14.5] เดือน = วันที่สร้างคำขอเวลาไทย (UTC 31 ธ.ค. 2568 → ม.ค. 2569) · หลัง 11 พ.ย. นับครบ · ไม่มี timestamp ใช้วันที่ในเลขอ้างอิง · ธ.ค. 2569 มี 1',
+          mo['2026-01'] && mo['2026-01'].count === 1 && !mo['2025-12'] && mo['2026-11'].count === 3 && mo['2026-12'].count === 1 && c.updated === '2026-12-05 10:00' && c.range.from === '2026-01' && c.range.to === '2026-12', JSON.stringify(c.monthly));
+        ok('[รอบ 14.5] สถานะ/ผลตรวจภาพ/ผู้ขอ ตามข้อมูลจริง: ว่าง = “ไม่ระบุสถานะ”/“ไม่ได้ระบุ” (ไม่ใช่ปิดเคส/ไม่พบภาพ) · ประเภทใหม่ “เจ้าหน้าที่ภายนอก” ไม่หาย · ยอดรายเดือนรวมเท่ายอดทั้งหมด',
+          c.byStatus['ปิดเคส'] === 3 && c.byStatus['รอดำเนินการ'] === 1 && c.byStatus['ไม่ระบุสถานะ'] === 1 && c.footage['พบภาพ'] === 2 && c.footage['ไม่พบภาพ'] === 1 && c.footage['ไม่ได้ระบุ'] === 2
+          && c.byRequester['เจ้าหน้าที่ภายนอก'] === 1 && c.byRequester['ไม่ระบุ'] === 1 && c.monthly.reduce((x, r) => x + r.count, 0) === c.total && mo['2026-11'].byStatus['ปิดเคส'] === 2 && mo['2026-11'].byStatus['รอดำเนินการ'] === 1
+          && c.byUnit['ส่วนกลาง (งานจราจรฯ)'] === 5 && c.byUnit.MLC === 0, JSON.stringify({ s: c.byStatus, f: c.footage, r: c.byRequester, u: c.byUnit }));
+        ok('[รอบ 14.5] ไม่มีข้อมูลบุคคลในคำตอบ · ขอตัวกลางเฉพาะคอลัมน์สถิติ · เวลาอ่าน (readAt) แยกจากคำขอล่าสุด (updated)',
+          !/ชื่อสมมติ|1100000000001|บันทึกสมมติ/.test(JSON.stringify(a.j)) && relayCalls.slice(rc0).includes('table:cctv') && a.j.sourceReadAt.cctv && c.readAt === a.j.sourceReadAt.cctv && c.readAt !== c.updated, JSON.stringify({ rd: a.j.sourceReadAt, calls: relayCalls.slice(rc0) }));
+        const rc1 = relayCalls.length; await st('inc'); await st('rest'); await st('aw');
+        ok('[รอบ 14.5] คำขอชุดหลัก (เหตุการณ์/L&F/รถเข้า) และ Anywheel ไม่อ่าน CCTV (คำขอแยก ไม่ถ่วงกัน)', !relayCalls.slice(rc1).some((x) => x === 'table:cctv'), JSON.stringify(relayCalls.slice(rc1)));
+        // คำขอใหม่หลัง snapshot → นับเมื่อแคชหมดอายุ (ไม่ต้อง Deploy)
+        RELAY_TABLES.cctv.push(['CCTV-20261208-FFF6', '2026-12-08T09:00:00.000Z', 'ชื่อสมมติหก', '', 'นักศึกษา', '', 'รอดำเนินการ', '', '', '', 'common']);
+        const b0 = await st('cctv'); NOW += 130e3; const b1 = await st('cctv');
+        ok('[รอบ 14.5] คำขอใหม่ในต้นทาง → ภายในอายุแคช 2 นาทียังเป็นผลเดิม (ไม่อ่านซ้ำ) · หลังหมดอายุนับเพิ่มเอง (6 · ธ.ค. 2569 = 2)',
+          b0.j.cctv.total === 5 && b1.j.cctv.total === 6 && b1.j.cctv.monthly.find((r) => r.month === '2026-12').count === 2 && b1.j.cctv.updated === '2026-12-08 16:00', b0.j.cctv.total + '→' + b1.j.cctv.total);
+        // ตัวกลางล้มหลังเคยสำเร็จ → ผลสำเร็จล่าสุดพร้อมเวลา · แหล่งอื่นไม่กระทบ
+        NOW += 130e3; relayHtml = true; const f = await st('cctv'), f2 = await st('inc'); relayHtml = false;
+        ok('[รอบ 14.5] ตัวกลางอ่านไม่ได้ → errors.cctv = relay-login-required · ใช้ผลสำเร็จล่าสุด (6 คำขอ) พร้อมเวลา ไม่ใช่ข้อมูลสด · เหตุการณ์ไม่ได้รับผลกระทบ',
+          f.s === 200 && f.j.errors.cctv === 'relay-login-required' && f.j.stale && f.j.stale.cctv && f.j.stale.cctv.at && f.j.cctv && f.j.cctv.total === 6 && !f.j.sourceReadAt.cctv && !Object.keys(f2.j.errors).length, JSON.stringify({ e: f.j.errors, st: f.j.stale }));
+        // ตัวกลางรุ่นเดิม (r13 ไม่มีตาราง cctv) → รหัสตรงสาเหตุ ไม่ใช่ internal
+        NOW += 130e3; const T0 = RELAY_TABLES.cctv; delete RELAY_TABLES.cctv; const o = await st('cctv'); RELAY_TABLES.cctv = T0;
+        ok('[รอบ 14.5] ตัวกลางยังเป็นรุ่นเดิม (ไม่มีตาราง cctv) → relay-unknown-source (บอกให้อัปเดตตัวกลาง) ไม่ใช่ internal', o.j.errors.cctv === 'relay-unknown-source', JSON.stringify(o.j.errors));
+        const n0 = await st('cctv', '');
+        ok('[รอบ 14.5] ไม่มี session → 401 ไม่มีข้อมูล CCTV/ผลสำรอง', n0.s === 401 && !n0.j.cctv && !n0.j.stale, JSON.stringify(n0.j));
+        // ฟังก์ชันรวม: หัวคอลัมน์หาย → source-schema (ไม่เดา)
+        let sch = ''; try { cctvAggregate({ head: ['refCode', 'status'], rows: [['CCTV-1', 'ปิดเคส']] }); } catch (e) { sch = e.code; }
+        ok('[รอบ 14.5] ไม่มีคอลัมน์ timestamp → source-schema (ไม่เดาคอลัมน์)', sch === 'source-schema', sch);
+        // AI: คำถาม CCTV อ่านเฉพาะส่วน CCTV · ตัวเลขจากผลสด
+        NOW += 130e3; ENV.aiReply = 'พฤศจิกายน 2569 มีคำขอดูกล้อง CCTV 3 คำขอ'; const ch = await handle(req('/api/chat', { method: 'POST', cookie: U, body: { action: 'chat', userMessage: 'คำขอดูกล้อง CCTV เดือนพฤศจิกายน 2569 มีกี่คำขอ', chatHistory: [], context: {} } }), E, { fetch: fetchMock, now: () => NOW }), cj = await ch.json(), sys = (aiCalls[aiCalls.length - 1] || { input: { messages: [] } }).input.messages.map((m) => m.content).join('\n');
+        ok('[รอบ 14.5] AI: ข้อเท็จจริง CCTV จากผลสด (พ.ย. 2569 = 3 คำขอ · ทั้งหมด 6 · คำขอล่าสุด 8 ธ.ค.) หลักฐานเป็น “ข้อมูลสด”',
+          ch.status === 200 && /คำขอดูกล้อง CCTV \| พ\.ย\. 2569[^\]]*\] 3 คำขอ/.test(sys) && /ทั้งหมดที่มีข้อมูล[^\]]*\] 6 คำขอ/.test(sys) && (cj.evidence || []).some((e) => e.topic === 'cctv' && e.freshness === 'live'), JSON.stringify(cj.evidence) + ' | ' + (sys.match(/คำขอดูกล้อง CCTV[^\n]*/g) || []).join(' / ').slice(0, 400));
+      } finally { console.error = ce; relaySecret = sec0; relayVer = rv0; relayHtml = false; RELAY_TABLES.cctv = cctvRows(); } }
   _reset(); }
 console.log('รวม ' + n + ' ข้อ · ไม่ผ่าน ' + fails + ' (ทั้งหมดเป็นการทดสอบ local ด้วยของจำลอง)'); process.exit(fails ? 1 : 0);

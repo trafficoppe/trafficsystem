@@ -574,7 +574,8 @@
     if (st.length) kids.push(el('div', { class: 'sys-stats' }, st.map(function (x) {
       return el('div', {}, [el('b', { text: x[0] == null ? 'ไม่มีข้อมูลยืนยัน' : (typeof x[0] === 'number' ? num(x[0]) : x[0]) }), el('span', { text: x[1] })]); })));
     else if (s.status === 'blocked' || s.status === 'unverified') kids.push(el('p', { class: 'kpi-na', text: s.status === 'blocked' ? 'ยังเชื่อมต่อไม่ได้' : 'ไม่มีข้อมูลยืนยัน' }));
-    if (m && (m.updated || m.source)) kids.push(el('p', { class: 'src', text: 'ที่มา: ' + (m.source || '-') + (m.updated ? ' · อัปเดตล่าสุด ' + dLabel(m.updated) : '') }));
+    if (m && (m.updated || m.source)) kids.push(el('p', { class: 'src', text: 'ที่มา: ' + (m.source || '-') + (s.stat === 'cctv' ? '' : m.updated ? ' · อัปเดตล่าสุด ' + dLabel(m.updated) : '') }));
+    if (s.stat === 'cctv' && m) kids.push(ccStateNode());      /* รอบ 14.5: ป้ายความสดของ CCTV เอง (สด/ผลสำรอง/ไฟล์สรุป + เวลาอ่าน) */
     if (s.note) kids.push(notesList([s.note]));
     if (s.links.length) kids.push(el('div', { class: 'btns' }, s.links.map(function (l, i) { return el('a', { class: 'btn' + (i ? ' sec' : ''), href: l.url, target: '_blank', rel: 'noopener' }, [l.label, l.verified ? null : el('small', { text: '(ยังไม่ได้ยืนยันลิงก์)' }), ic('ext', 15)]); })));
     else kids.push(el('p', { class: 'src', text: 'ไม่มีลิงก์สำหรับผู้ใช้ที่ยืนยันได้' }));
@@ -723,13 +724,13 @@
     /* 8 — CCTV */
     if (cctv) {
       var bu = cctv.byUnit || {}, cu = function (u) { var k2 = Object.keys(bu).filter(function (x) { return x.toUpperCase().indexOf(u) >= 0; })[0]; return k2 && bu[k2] ? { l: u, v: num(bu[k2]), u: 'คำขอ', color: C.c2 } : { l: u, na: 'ยังไม่มีข้อมูล', s: 'ระบบแยกหน่วยยังไม่เปิดใช้' }; };
-      var cc = sm(cctv.monthly, function (r) { return r.count; }), ck = Object.keys(bu).filter(function (x) { return x.indexOf('ส่วนกลาง') >= 0; })[0];
+      var CR = ccRange(cctv), csc = CR.all ? 'ทุกช่วง' : 'ในช่วง', cc = CR.count, ck = Object.keys(bu).filter(function (x) { return x.indexOf('ส่วนกลาง') >= 0; })[0];      /* รอบ 14.5: ปิดเคส/ผลตรวจภาพตามช่วงที่เลือก (ถ้ามีรายละเอียดรายเดือน) */
       ov.push({ to: 'cctv', icon: 'camera', l: 'คำขอดูกล้อง CCTV', v: num(cc), u: 'คำขอ', s: 'พื้นที่ส่วนกลาง · ทั้งหมด ' + num(cctv.total) + ' คำขอ', color: C.c2 });
-      add('cctv', 'CCTV', repSec('cctv', 'camera', 'คำขอดูกล้องวงจรปิด (CCTV)', { more: 'cctv', note: rt + ' · อัปเดต ' + dLabel(cctv.updated), color: C.c2 }, [
+      add('cctv', 'CCTV', repSec('cctv', 'camera', 'คำขอดูกล้องวงจรปิด (CCTV)', { more: 'cctv', note: rt + ' · ' + ccDataTxt(), color: C.c2 }, [
         tiles([{ l: 'คำขอในช่วงที่เลือก', v: num(cc), u: 'คำขอ', color: C.c2 }, { l: 'ส่วนกลาง (ทุกช่วง)', v: num(ck ? bu[ck] : cctv.total), u: 'คำขอ', color: C.c1 }, cu('MLC'), cu('LA'), cu('PMH'),
-          { l: 'ปิดเคสแล้ว (ทุกช่วง)', v: num(cctv.byStatus['ปิดเคส']), u: 'จาก ' + num(cctv.total), color: C.c3 }]),
+          { l: 'ปิดเคสแล้ว (' + csc + ')', v: num(CR.byStatus['ปิดเคส'] || 0), u: 'จาก ' + num(CR.all ? cctv.total : cc), color: C.c3 }]),
         el('div', { class: 'grid2' }, [figure('คำขอรายเดือน', 'หน่วย: คำขอ', cctvMonthChart(pickMonth('cctv'))),
-          figure('ผลการตรวจภาพ (ทุกช่วง)', 'หน่วย: คำขอ', hbars(Object.keys(cctv.footage).map(function (k2) { return { label: k2, value: cctv.footage[k2], color: k2 === 'พบภาพ' ? C.c1 : C.c5 }; }), Math.max(1, cctv.total), { labelW: 120, unit: 'คำขอ', series: 'คำขอ' }))])]));
+          figure('ผลการตรวจภาพ (' + csc + ')', 'หน่วย: คำขอ', hbars(Object.keys(CR.footage).map(function (k2) { return { label: k2 === 'ไม่ได้ระบุ' ? 'ยังไม่ระบุผล' : k2, value: CR.footage[k2], color: k2 === 'พบภาพ' ? C.c1 : C.c5 }; }), Math.max(1, CR.all ? cctv.total : cc), { labelW: 120, unit: 'คำขอ', series: 'คำขอ' }))]), ccStateNode()]));
     }
 
     /* 9 — ลานจอด ทะเบียนยานพาหนะ แบบสำรวจลานจอดรถเรือนไทย */
@@ -974,15 +975,17 @@
     var m = mod('cctv');
     v.appendChild(pageHead('กล้องวงจรปิด (CCTV)', 'คำขอดูภาพกล้องวงจรปิดและผลการให้บริการ', rangeCtrl()));
     if (m) {
+      var R = ccRange(m), sc = R.all ? 'ทุกช่วงข้อมูล' : 'ในช่วงที่เลือก', fd = R.footage, rq = R.byRequester, topRq = Object.keys(rq).sort(function (a, b) { return rq[b] - rq[a]; })[0];      /* รอบ 14.5: ทุกการ์ดใช้นิยามและช่วงเดียวกัน */
+      v.appendChild(ccStateNode());
       v.appendChild(kpiGrid([
-        { icon: 'camera', label: 'คำขอในช่วงที่เลือก', value: num(sumMonthly(m.monthly, function (r) { return r.count; })), unit: 'คำขอ', scope: rangeText(), updated: m.updated },
-        { icon: 'shield', label: 'ปิดเคสแล้ว', value: num(m.byStatus['ปิดเคส']), unit: 'จาก ' + m.total, sub: 'ทุกช่วงข้อมูล', color: C.c3 },
-        { icon: 'search', label: 'พบภาพ / ไม่พบภาพ', value: m.footage['พบภาพ'] + ' / ' + m.footage['ไม่พบภาพ'], unit: 'คำขอ', sub: 'ไม่ได้ระบุผล ' + m.footage['ไม่ได้ระบุ'] + ' คำขอ', color: C.c4 },
-        { icon: 'users', label: 'ผู้ขอ', value: num(m.byRequester['นักศึกษา']), unit: 'นักศึกษา', sub: 'บุคลากร ' + m.byRequester['บุคลากร'] + ' · บุคคลทั่วไป ' + m.byRequester['บุคคลทั่วไป'], color: C.c5 }]));
+        { icon: 'camera', label: 'คำขอในช่วงที่เลือก', value: num(R.count), unit: 'คำขอ', scope: rangeText() + (R.all ? '' : ' · ทั้งหมดที่มีข้อมูล ' + num(m.total) + ' คำขอ') + ' · ' + ccDataTxt() },
+        { icon: 'shield', label: 'ปิดเคสแล้ว', value: num(R.byStatus['ปิดเคส'] || 0), unit: 'จาก ' + num(R.all ? m.total : R.count), sub: sc + (kvTxt(R.byStatus, 'ปิดเคส') ? ' · ' + kvTxt(R.byStatus, 'ปิดเคส') : ''), color: C.c3 },
+        { icon: 'search', label: 'พบภาพ / ไม่พบภาพ', value: num(fd['พบภาพ'] || 0) + ' / ' + num(fd['ไม่พบภาพ'] || 0), unit: 'คำขอ', sub: 'ยังไม่ระบุผล ' + num(fd['ไม่ได้ระบุ'] || 0) + ' คำขอ · ' + sc, color: C.c4 },
+        topRq ? { icon: 'users', label: 'ผู้ขอ', value: num(rq[topRq]), unit: topRq, sub: (kvTxt(rq, topRq) || '—') + ' · ' + sc, color: C.c5 } : { icon: 'users', label: 'ผู้ขอ', na: 'ไม่มีคำขอในช่วงที่เลือก', color: C.c5 }]));
       var g = el('div', { class: 'grid2' });
-      var rows = m.monthly.filter(function (r) { return inRange(r.month); });
-      g.appendChild(figure('คำขอรายเดือน', 'ที่มา: CCTV_Requests · อัปเดต ' + dLabel(m.updated), bars(rows.map(function (r) { return { label: mLabel(r.month), full: mFull(r.month) }; }), [{ name: 'คำขอ', color: C.c1, values: rows.map(function (r) { return r.count; }) }], { h: 220, int: true })));
-      g.appendChild(figure('คำขอแยกหน่วยงาน', 'รุ่นแยกหน่วยงาน MLC / LA / PMH ยังไม่เปิดใช้ (branch cctv-multi-unit)', hbars(Object.keys(m.byUnit).map(function (u) { return { label: u, value: m.byUnit[u], color: C.c1 }; }), Math.max(1, m.total), { labelW: 180 })));
+      var rows = R.rows, bu = R.byUnit;
+      g.appendChild(figure('คำขอรายเดือน', 'ที่มา: CCTV_Requests · ' + ccDataTxt(), bars(rows.map(function (r) { return { label: mLabel(r.month), full: mFull(r.month) }; }), [{ name: 'คำขอ', color: C.c1, values: rows.map(function (r) { return r.count; }) }], { h: 220, int: true })));
+      g.appendChild(figure('คำขอแยกหน่วยงาน', sc + ' · รุ่นแยกหน่วยงาน MLC / LA / PMH ยังไม่เปิดใช้ (branch cctv-multi-unit)', hbars(Object.keys(bu).concat(['MLC', 'LA', 'PMH'].filter(function (u) { return !(u in bu); })).map(function (u) { return { label: u, value: bu[u] || 0, color: C.c1 }; }), Math.max(1, R.all ? m.total : R.count), { labelW: 180 })));
       v.appendChild(el('div', { class: 'sec' }, [g]));
       v.appendChild(section('ข้อสังเกต', {}, [infoBox('คำขอดูกล้องวงจรปิด', m)]));
     }
@@ -1794,7 +1797,7 @@
     return nowMonthly(Q, base, t.monthly, function (rows) { base.main = { v: num(sumK(rows, 'jobs')), u: 'งาน' }; base.subs = [{ l: 'รอบ', v: num(sumK(rows, 'rounds')) }, { l: 'ระยะทาง', v: num(sumK(rows, 'km')) + ' กม.' }]; }, 'ต้นทางมีข้อมูลถึง ' + dLabel(t.updated)); }
   function nowCctv(Q) { var c = mod('cctv'); if (!c) return null; var base = { icon: 'camera', title: 'คำขอดูกล้อง CCTV', color: C.c2, page: 'cctv' };
     base.spark = { vals: c.monthly.map(function (r) { return r.count; }), aria: 'คำขอ CCTV รายเดือน', cap: mLabel(c.monthly[0].month) + ' – ' + mLabel(c.monthly[c.monthly.length - 1].month) };
-    return nowMonthly(Q, base, c.monthly, function (rows) { base.main = { v: num(sumK(rows, 'count')), u: 'คำขอ' }; base.subs = [{ l: 'ปิดเคสสะสม', v: num(c.byStatus['ปิดเคส']) + ' / ' + num(c.total) }]; }, 'อัปเดต ' + dLabel(c.updated)); }
+    return nowMonthly(Q, base, c.monthly, function (rows) { base.main = { v: num(sumK(rows, 'count')), u: 'คำขอ' }; base.subs = [{ l: 'ปิดเคสสะสม', v: num(c.byStatus['ปิดเคส'] || 0) + ' / ' + num(c.total) }]; }, ccDataTxt()); }
   function nowAssets() { var vr = mod('vehicleRegistration'), oc = extra('opsCheck'); if (!vr) return null;
     var tot = Object.keys(vr.rows).reduce(function (a, k2) { return a + (vr.rows[k2] || 0); }, 0);
     return { icon: 'car', title: 'ลานจอดและยานพาหนะ', color: C.c5, page: 'parking', badge: 'ทะเบียน ณ ' + dShort(vr.updated) + (vr.studentMoto ? ' · จยย.นศ. สด' : ''), main: { v: num(tot), u: 'รายการลงทะเบียน' },
@@ -2412,7 +2415,7 @@
     if (!AUTH.started) { AUTH.started = true; AUTH.cb(); } else route(true);
     liveRefresh();
   }
-  function liveReset() { if (live.awSnap && DATA.extra) { DATA.extra.anywheel = live.awSnap; live.awSnap = null; } live.aw = null; live.sig = {}; live.busy = null; live.at = null; live.readAt = {}; live.lastOk = {}; live.stale = {}; live.errors = null; live.ok = null; live.errInfo = {}; live.retryN = 0; }
+  function liveReset() { if (live.awSnap && DATA.extra) { DATA.extra.anywheel = live.awSnap; live.awSnap = null; } live.aw = null; if (live.ccSnap && DATA.stats) { DATA.stats.modules.cctv = live.ccSnap; live.ccSnap = null; } live.cc = null; live.sig = {}; live.busy = null; live.at = null; live.readAt = {}; live.lastOk = {}; live.stale = {}; live.errors = null; live.ok = null; live.errInfo = {}; live.retryN = 0; }
   /* แพตช์ท้าย: ข้อความเวลาของแหล่ง k — อ่านสำเร็จรอบนี้ = เวลาอ่านจริง · รอบล่าสุดล้ม = เวลาอ่านสำเร็จครั้งก่อน + บอกว่าไม่สำเร็จ
    * ยังไม่เคยอ่านสด (ไม่ Login/ไฟล์สรุป) = “ไฟล์สรุป …” — ไม่ใช้เวลาตอบคำขอหรือเวลาของแหล่งอื่นแทน */
   function srcReadTxt(k, snapAt) {
@@ -2466,7 +2469,7 @@
     clearTimeout(live.timer); live.timer = setTimeout(liveRefresh, 5 * 60000);
     if (document.hidden) { live.due = true; return; }
     if (live.busy && live.busy.gen === authGen && live.busy.n > 0) return;      /* รอบ 13: ตัวนับงานผูกกับรุ่น Login — คำตอบของรุ่นก่อนไม่ลดตัวนับของรุ่นใหม่ */
-    var gen = authGen, busy = live.busy = { gen: gen, n: 4 }; live.due = false; live.last = Date.now();
+    var gen = authGen, busy = live.busy = { gen: gen, n: 5 }; live.due = false; live.last = Date.now();
     var draw = function (sig, scope) {
       var dayCh = !!state.renderDay && state.renderDay !== todayStr();      /* รอบ 13 ต่อ: ข้าม 00:00 (เวลาไทย) → “วันนี้/เดือนนี้” เปลี่ยนความหมาย วาดใหม่แม้ข้อมูลเท่าเดิม */
       if (!dayCh) liveStampsUpdate(); liveNoteDraw();
@@ -2474,7 +2477,8 @@
       if (scope !== 'aw') collectMonths();      /* รอบ 14.3: Anywheel ไม่กำหนดช่วงเดือนของหน้า (ไม่รีเซ็ตช่วงที่ผู้ใช้เลือก) */
       if (uiBusy()) { live.pending = true; return; }
       if (scope === 'private' && !firstTime && !dayCh && !LIVE_PRIVATE_PAGES[state.curPage]) return;
-      if (scope === 'aw' && !dayCh && !LIVE_AW_PAGES[state.curPage]) return;      /* รอบ 14.3: วาดใหม่เฉพาะหน้าที่แสดง Anywheel */        /* ชุดส่วนตัวเปลี่ยน: วาดใหม่เฉพาะหน้าที่ใช้ */
+      if (scope === 'aw' && !dayCh && !LIVE_AW_PAGES[state.curPage]) return;
+      if (scope === 'cctv' && !dayCh && !LIVE_CC_PAGES[state.curPage]) return;      /* รอบ 14.5: วาดใหม่เฉพาะหน้าที่แสดง CCTV */      /* รอบ 14.3: วาดใหม่เฉพาะหน้าที่แสดง Anywheel */        /* ชุดส่วนตัวเปลี่ยน: วาดใหม่เฉพาะหน้าที่ใช้ */
       route(true);
     };
     var done = function () { busy.n = Math.max(0, busy.n - 1); };
@@ -2506,6 +2510,17 @@
       draw(liveSig(x.j, ['studentMoto', 'ruenthai']), 'private');
     });
     /* รอบ 14.3: Anywheel อ่านสดจากชีท “ข้อมูล Anywheel new” — คำขอแยก (ชุดหลักไม่ต้องรอ) · ล้มแล้วไม่ขึ้นแถบเตือนของแหล่งอื่น (สถานะอยู่ที่ส่วน Anywheel เอง) */
+    /* รอบ 14.5: CCTV อ่านสดจาก CCTV_Requests (ผ่านตัวกลางของเจ้าของไฟล์) — คำขอแยก · ล้มแล้วใช้ผลสำเร็จล่าสุด/ไฟล์สรุปพร้อมป้ายในส่วน CCTV ไม่ขึ้นแถบเตือนของแหล่งอื่น */
+    apiCall('/stats?scope=cctv').then(function (x) {
+      done(); if (gen !== authGen) return;
+      if (x.s === 401) { authLost(); return; }
+      var prev = live.cc || {}, tAt = nowStamp();
+      if (x.s !== 200 || !x.j.ok) { live.cc = { err: x.j.code || 'http ' + x.s, ref: x.j.ref || x.ref || '', at: tAt, lastOk: prev.lastOk || '', http: x.s }; liveStampsUpdate(); return; }
+      var j = x.j, rd = (j.sourceReadAt || {}).cctv || '', st = (j.stale || {}).cctv || null, M = DATA.stats.modules;
+      if (j.cctv) { if (!live.ccSnap) live.ccSnap = M.cctv || null; M.cctv = Object.assign({}, live.ccSnap || {}, j.cctv, { snapshot: false }); }
+      live.cc = { readAt: rd, stale: st, err: (j.errors || {}).cctv || '', ref: x.ref || '', at: tAt, http: 200, lastOk: rd || (st && st.at > (prev.lastOk || '') ? st.at : prev.lastOk) || '' };
+      liveStampsUpdate(); draw(liveSig(j, ['cctv']), 'cctv');
+    });
     apiCall('/stats?scope=aw').then(function (x) {
       done(); if (gen !== authGen) return;
       if (x.s === 401) { authLost(); return; }
@@ -2524,6 +2539,28 @@
   }
   var LIVE_PRIVATE_PAGES = { dashboard: 1, vehicle: 1, parking: 1, settings: 1, 'vehicle-all': 1 };
   var LIVE_AW_PAGES = { dashboard: 1, tram: 1, 'report-monthly': 1, settings: 1, 'admin-info': 1 };
+  var LIVE_CC_PAGES = { dashboard: 1, cctv: 1, 'report-monthly': 1, settings: 1, 'admin-info': 1 };
+  /* รอบ 14.5: สถานะ CCTV ของตัวเอง — แยก “อ่านจากต้นทางเมื่อ” กับ “คำขอล่าสุด” · ผลสำรอง/ไฟล์สรุปบอกตามจริง */
+  function ccDataTxt() { var c = mod('cctv'); return c && c.updated ? 'คำขอล่าสุด ' + dLabel(c.updated) : ''; }
+  function ccStateTxt() {
+    var c = mod('cctv'), L = live.cc, d = ccDataTxt(), snap = live.ccSnap || c; if (!c) return '';
+    var snapTxt = 'ไฟล์สรุป ณ ' + dLabel((snap && (snap.checkedAt || snap.updated)) || '');
+    if (!(AUTH.on && AUTH.user)) return snapTxt + ' · ' + d;
+    if (!L) return snapTxt + ' · ' + d + ' · กำลังอ่านข้อมูลสด…';
+    if (L.readAt && !L.err) return 'ข้อมูลสด · อ่านจากต้นทางเมื่อ ' + dLabel(L.readAt) + ' · ' + d;
+    var last = L.stale ? L.stale.at : L.lastOk, why = srcWhy(L.err) + (L.ref ? ' · รหัสอ้างอิง ' + L.ref : '');
+    if (last) return 'ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ ' + dLabel(last) + ' · รอบล่าสุดอ่านไม่สำเร็จ (' + why + ') · ' + d;
+    return 'แสดง' + snapTxt + ' (ไม่ใช่ข้อมูลสด) · ' + d + ' — อ่านต้นทางไม่สำเร็จ (' + why + ')';
+  }
+  function ccStateNode() { var p = el('p', { class: 'src-state', role: 'status', text: ccStateTxt() }); p.classList.add('live-ts'); p.__ts = ccStateTxt; return p; }
+  /* ยอดตามช่วงที่เลือก (ใช้รายละเอียดรายเดือนจากบริการ) — ไฟล์สรุปเดิมไม่มีรายละเอียดรายเดือน → ใช้ยอดทุกช่วงและบอกว่าเป็นทุกช่วง */
+  function ccRange(c) {
+    var rows = (c.monthly || []).filter(function (r) { return inRange(r.month); }), o = { count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {}, rows: rows, all: !(c.monthly || []).every(function (r) { return r.byStatus; }) };
+    if (o.all) { o.count = rows.reduce(function (a, r) { return a + r.count; }, 0); ['byStatus', 'footage', 'byRequester', 'byUnit'].forEach(function (k) { o[k] = c[k] || {}; }); return o; }
+    rows.forEach(function (r) { o.count += r.count; ['byStatus', 'footage', 'byRequester', 'byUnit'].forEach(function (k) { var src = r[k] || {}; for (var x in src) o[k][x] = (o[k][x] || 0) + src[x]; }); });
+    return o;
+  }
+  function kvTxt(o, skip) { return Object.keys(o || {}).filter(function (k) { return o[k] && k !== skip; }).sort(function (a, b) { return o[b] - o[a]; }).map(function (k) { return k + ' ' + num(o[k]); }).join(' · '); }
   /* รอบ 14.3: สถานะ Anywheel — แยก “อ่านต้นทางเมื่อ” ออกจาก “ข้อมูลการใช้งานถึงวันที่” (อ่านชีทวันนี้ ≠ มีข้อมูลเดือนนี้) */
   function awDataTxt() { var aw = extra('anywheel'); return aw ? 'ข้อมูลการใช้งานถึง ' + (aw.lastDate ? dLabel(aw.lastDate) : aw.updated ? dLabel(aw.updated) : mLabel(aw.lastMonth || '')) : ''; }
   function awStateTxt() {
@@ -2965,7 +3002,7 @@
     'source-schema': 'หัวคอลัมน์ต้นทางเปลี่ยน', 'relay-timeout': 'ตัวกลางตอบช้าเกินไป', 'relay-unreachable': 'ติดต่อตัวกลางไม่ได้ชั่วคราว', 'source-unreachable': 'ติดต่อต้นทางไม่ได้ชั่วคราว', 'source-error': 'ต้นทางตอบผิดรูปแบบ',
     'relay-internal': 'ตัวกลางทำงานผิดพลาด', 'relay-error': 'ตัวกลางตอบผิดรูปแบบ', 'source-not-configured': 'ยังไม่ได้ตั้ง ID ของแหล่งข้อมูล',
     'relay-not-deployed': 'ไม่พบ Web app ของตัวกลาง (ถูกลบหรือ URL ผิด)', 'outdated': 'ตัวกลาง Deploy เป็นโค้ดรุ่นเก่า — ต้อง Deploy เป็น New version', 'relay-not-allowed': 'ตัวกลางไม่อนุญาตไฟล์นี้ (อยู่นอกโฟลเดอร์ที่กำหนด)',
-    'relay-unknown-source': 'ตัวกลางรุ่นนี้ไม่รู้จักตารางนี้', internal: 'ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง', 'auth-unavailable': 'ตรวจสิทธิ์เข้าใช้ไม่สำเร็จชั่วคราว', 'source-timeout': 'ต้นทางตอบช้าเกินกำหนด', 'http 0': 'เชื่อมต่อบริการไม่สำเร็จ (ไม่ได้รับคำตอบจากเซิร์ฟเวอร์)', 'relay-source-forbidden': 'บัญชีที่ติดตั้งตัวกลางเปิด Sheet นี้ไม่ได้', 'relay-source-error': 'ตัวกลางอ่าน Sheet ไม่สำเร็จ', 'relay-not-found': 'ตัวกลางไม่พบไฟล์/แท็บ', 'skipped': 'ไม่มีภาพตัวอย่างให้ตรวจ' };
+    'relay-unknown-source': 'ตัวกลางอ่านไฟล์ของเจ้าของยังเป็นรุ่นเดิม — ต้องอัปเดตตัวกลางเป็นรุ่น r14 จึงอ่านข้อมูลนี้ได้', internal: 'ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง', 'auth-unavailable': 'ตรวจสิทธิ์เข้าใช้ไม่สำเร็จชั่วคราว', 'source-timeout': 'ต้นทางตอบช้าเกินกำหนด', 'http 0': 'เชื่อมต่อบริการไม่สำเร็จ (ไม่ได้รับคำตอบจากเซิร์ฟเวอร์)', 'relay-source-forbidden': 'บัญชีที่ติดตั้งตัวกลางเปิด Sheet นี้ไม่ได้', 'relay-source-error': 'ตัวกลางอ่าน Sheet ไม่สำเร็จ', 'relay-not-found': 'ตัวกลางไม่พบไฟล์/แท็บ', 'skipped': 'ไม่มีภาพตัวอย่างให้ตรวจ' };
   function srcWhy(code) { return SRC_WHY[code] || (/^http \d+$/.test(code || '') ? 'บริการตอบผิดพลาด (' + code.toUpperCase() + ')' : 'อ่านไม่สำเร็จ (' + code + ')'); }
   function liveSourcesSection() {
     var host = el('div', {}, []);
@@ -3143,7 +3180,10 @@
   }
   function collectMonths() {
     var set = {}; ['incidents', 'gate', 'lostfound', 'cctv'].forEach(function (k) { ((mod(k) || {}).monthly || []).forEach(function (r) { set[r.month] = 1; }); });
-    MONTHS = Object.keys(set).sort(); state.from = MONTHS[0]; state.to = MONTHS[MONTHS.length - 1];
+    var old = MONTHS || [], wasDefault = !state.from || !state.to || (state.from === old[0] && state.to === old[old.length - 1]);
+    MONTHS = Object.keys(set).sort();
+    /* รอบ 14.5: ข้อมูลสดมาใหม่ (เช่น CCTV มีเดือนใหม่) ไม่ล้างช่วงที่ผู้ใช้เลือกเอง — ขยายช่วงอัตโนมัติเฉพาะเมื่อยังใช้ช่วงเริ่มต้น (ทั้งหมด) */
+    if (wasDefault || MONTHS.indexOf(state.from) < 0 || MONTHS.indexOf(state.to) < 0) { state.from = MONTHS[0]; state.to = MONTHS[MONTHS.length - 1]; }
   }
   setupShell();
   load().then(function (d) {

@@ -7,7 +7,7 @@ const REPO = 'https://raw.githubusercontent.com/trafficoppe/trafficsystem/';
 const COOKIE = '__Host-hub_s';
 const BKK = 7 * 3600e3;
 export class Err extends Error { constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra; } }
-export const WORKER_REV = 'r14.4';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
+export const WORKER_REV = 'r14.5';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
 const SEC = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin', 'x-hub-rev': WORKER_REV };
 // รอบ 14.1: บันทึกข้อผิดพลาดแบบมีโครงสร้าง (ดูได้จาก real-time logs ของ Pages) — ตัด URL/รหัสยาว/ตัวเลขยาว/อีเมลออกก่อนบันทึก · ไม่บันทึก cookie/token/ข้อมูลดิบ/ข้อมูลบุคคล
 const redact = (t) => String(t == null ? '' : t).replace(/https?:\/\/[^\s'")]+/g, '<url>').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>').replace(/[A-Za-z0-9_-]{24,}/g, '<id>').replace(/\d{6,}/g, '<n>');
@@ -79,6 +79,7 @@ export const SOURCES = (env) => ({
   lostfound: [env.SHEET_LF, '2074352966'], lfYear: [env.SHEET_LF, '1811117659'],
   areaPhotos: [env.SHEET_OPS, '1509680619'], radio: [env.SHEET_OPS, '1354124607'], events: [env.SHEET_EVENTS, '0'], gps: [env.SHEET_GPS, '1074767452'],
   // รอบ 10: Sheet ส่วนตัว (ไม่ได้แชร์ลิงก์) → อ่านผ่าน Apps Script ของเจ้าของไฟล์ (apps-script/HubRelay.gs) เท่านั้น · ตรวจชื่อแท็บ/gid แล้ว 16 พ.ย. 2569
+  cctv: [env.SHEET_CCTV, '15166142'],                   // รอบ 14.5: CCTV Request System → CCTV_Requests (Sheet ส่วนตัว → อ่านผ่าน HubRelay เท่านั้น · ไม่เปลี่ยนการแชร์)
   studentMoto: [env.SHEET_VEH_STUDENT, '1304328494'],   // MU ฐานข้อมูลลงทะเบียนยานพาหนะ นักศึกษา → Registrations_Motorcycle (gid 1053059692 = Registrations ไม่ใช่รถจักรยานยนต์)
   ruenthai: [env.SHEET_RUENTHAI, '873571277'],            // ฐานข้อมูลแบบสำรวจลานจอดรถเรือนไทย → RuenThai_Survey (ไม่อ่านแท็บ Tokens)
   anywheel: [env.SHEET_ANYWHEEL, '0']                      // รอบ 14.3: “ข้อมูล Anywheel new” → แท็บ ข้อมูลรายวัน (รหัสไฟล์อยู่ใน env ของ Pages ไม่อยู่ใน Repository)
@@ -88,7 +89,8 @@ export const SOURCES = (env) => ({
 //   - HubRelay ใช้เฉพาะ Sheet ส่วนตัวใน PRIVATE_SRC และภาพส่วนตัว · ค่าตั้งมาจาก D1 (ลงทะเบียนครั้งเดียว) หรือ env HUB_RELAY_URL + HUB_RELAY_SECRET
 //   - HubData (ถ้าผู้ดูแลตั้ง) ใช้เฉพาะแหล่งเดิมที่ไม่ใช่ PRIVATE_SRC — ตั้งค่าหนึ่งไม่ทำให้อีกบริการหรือ Login เปลี่ยนเส้นทาง
 // ค่าลับไม่อยู่ใน Repository/หน้าเว็บ/log
-export const PRIVATE_SRC = new Set(['studentMoto', 'ruenthai']);
+export const PRIVATE_SRC = new Set(['studentMoto', 'ruenthai', 'cctv']);
+export const RELAY_OPTIONAL = new Set(['cctv']);      // รอบ 14.5: ต้องอัปเดตตัวกลางเป็น r14 จึงอ่านได้ — ก่อนหน้านั้นไม่ทำให้การตรวจตัวกลางล้ม
 // ---------- รอบ 14.3: Anywheel — อ่านสดจาก Sheet “ข้อมูล Anywheel new” แท็บ ข้อมูลรายวัน (gid 0) ผ่าน GViz ----------
 // ใช้ GViz (ไม่ใช่ CSV export) เพราะต้องการ “ค่าดิบ” (v) — ระยะทาง กม. ในชีทแสดงแบบปัดเป็นจำนวนเต็ม แต่ค่าจริงมีทศนิยม · ขอเฉพาะคอลัมน์ A–F และ GViz คืนเฉพาะแถวที่มีข้อมูล (ไม่ลากกริดว่าง)
 export const GVIZ_SRC = new Set(['anywheel']);
@@ -134,6 +136,37 @@ export function awNotes(a) {
   n.push(bad.length ? 'ตรวจคุณภาพ: ' + bad.join(' · ') + ' แถว (ไม่นับรวมในยอด/รายงานไว้ ไม่ตัดทิ้งเงียบ ๆ)' : 'ตรวจคุณภาพ: ' + q.rowsTotal + ' แถว ไม่มีค่าผิดรูปแบบ วันที่ซ้ำ หรือแถวที่จัดเดือนไม่ได้');
   return n;
 }
+// ---------- รอบ 14.5: CCTV (CCTV_Requests) — คำขอ = refCode ไม่ซ้ำ · เดือน = วันที่สร้างคำขอ (timestamp → เวลาไทย) ----------
+const CCTV_UNIT = { '': 'ส่วนกลาง (งานจราจรฯ)', common: 'ส่วนกลาง (งานจราจรฯ)', mlc: 'MLC', la: 'LA', pmh: 'PMH' };
+export function cctvDT(v) {                     // ISO มีเขตเวลา (เช่น …Z ที่ระบบคำขอบันทึก) → แปลงเป็นเวลาไทย · แบบอื่นถือเป็นเวลาไทยตามชีท (normDT)
+  const s = str(v); if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(s)) { const t = Date.parse(s); return isNaN(t) ? '' : bkk(t); }
+  return normDT(s);
+}
+export function cctvAggregate(t) {
+  const H = t.head.map((h) => str(h)), ix = (n) => H.indexOf(n), iRef = ix('refCode'), iTs = ix('timestamp'), iReq = ix('requesterType'), iSt = ix('status'), iFp = ix('พบภาพ/ไม่พบภาพ'), iFf = ix('footageFound'), iVen = ix('venue');
+  if (iRef < 0 || iTs < 0 || iSt < 0) throw new Err(502, 'source-schema', { missing: ['refCode', 'timestamp', 'status'].filter((n) => ix(n) < 0) });
+  const g = (r, i) => (i >= 0 ? str(r[i]) : ''), q = { rowsTotal: 0, noRef: 0, duplicateRef: 0, dateFromRef: 0, noDate: 0 }, seen = new Set(), M = {}, all = { count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {} };
+  const inc = (o, k) => { o[k] = (o[k] || 0) + 1; };
+  let last = '';
+  t.rows.forEach((r) => {
+    if (!r.some((x) => str(x))) return; q.rowsTotal++;
+    const ref = g(r, iRef); if (!ref) { q.noRef++; return; }                 // แถวไม่มีเลขอ้างอิง = ไม่ใช่คำขอ (รายงานไว้ ไม่นับ)
+    if (seen.has(ref)) { q.duplicateRef++; return; } seen.add(ref);           // เลขอ้างอิงซ้ำ → นับครั้งเดียว (ไม่แก้ต้นทาง · รายงานจำนวน)
+    let dt = cctvDT(g(r, iTs));
+    if (!dt) { const m = /^CCTV-(\d{4})(\d{2})(\d{2})-/i.exec(ref); if (m && +m[2] >= 1 && +m[2] <= 12) { dt = m[1] + '-' + m[2] + '-' + m[3]; q.dateFromRef++; } }      // สำรอง: วันที่ในเลขอ้างอิง (ระบบคำขอสร้างจากวันที่ยื่น)
+    const st = g(r, iSt) || 'ไม่ระบุสถานะ', fv = g(r, iFp) || g(r, iFf), fp = !fv ? 'ไม่ได้ระบุ' : /^ไม่พบ/.test(fv) ? 'ไม่พบภาพ' : /^พบ/.test(fv) ? 'พบภาพ' : fv,
+      rq = g(r, iReq) || 'ไม่ระบุ', ven = g(r, iVen), un = Object.prototype.hasOwnProperty.call(CCTV_UNIT, ven.toLowerCase()) ? CCTV_UNIT[ven.toLowerCase()] : ven;
+    const add = (o) => { o.count++; inc(o.byStatus, st); inc(o.footage, fp); inc(o.byRequester, rq); inc(o.byUnit, un); };
+    add(all);
+    if (!dt) { q.noDate++; return; }
+    const mk = dt.slice(0, 7); add(M[mk] || (M[mk] = { month: mk, count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {} }));
+    if (dt > last) last = dt;
+  });
+  if (!all.count) throw new Err(502, 'source-schema');
+  const monthly = Object.keys(M).sort().map((k) => M[k]);
+  ['MLC', 'LA', 'PMH'].forEach((u) => { if (!all.byUnit[u]) all.byUnit[u] = 0; });
+  return { total: all.count, byStatus: all.byStatus, footage: all.footage, byRequester: all.byRequester, byUnit: all.byUnit, monthly, updated: last, range: { from: monthly.length ? monthly[0].month : '', to: monthly.length ? monthly[monthly.length - 1].month : '' }, quality: q };
+}
 export function awAggregate(t) {
   const ix = {}; for (const k in AW_COLS) ix[k] = t.head.indexOf(AW_COLS[k].replace(/\s+/g, ''));
   if (ix.month < 0 || ix.trips < 0 || (ix.km < 0 && ix.meters < 0)) throw new Err(502, 'source-schema', { missing: ['เดือน', 'จำนวนครั้ง', 'ระยะทาง (กม.)'].filter((n, i) => [ix.month, ix.trips, Math.max(ix.km, ix.meters)][i] < 0) });
@@ -160,10 +193,12 @@ export function awAggregate(t) {
   if (!monthly.length) throw new Err(502, 'source-schema');
   return { monthly, lastDate, firstMonth: monthly[0].month, lastMonth: monthly[monthly.length - 1].month, quality: q };
 }
-export const RELAY_VERSION = 'r13', RELAY_OK = ['r13'];      // r13 = ข้อผิดพลาดชั่วคราวตอนตรวจโฟลเดอร์ไม่ถูกจำเป็น “นอกโฟลเดอร์” (รับเฉพาะรุ่นที่ระบุ ต้องตรงกับ apps-script/HubRelay.gs)
+export const RELAY_VERSION = 'r14', RELAY_OK = ['r13', 'r14'];      // r14 = เพิ่มตาราง cctv (คอลัมน์สถิติเท่านั้น) · r13 ยังใช้ได้กับแหล่งเดิม (CCTV จะตอบ unknown-source จนกว่าจะอัปเดตตัวกลาง)
+// เดิม:       // r13 = ข้อผิดพลาดชั่วคราวตอนตรวจโฟลเดอร์ไม่ถูกจำเป็น “นอกโฟลเดอร์” (รับเฉพาะรุ่นที่ระบุ ต้องตรงกับ apps-script/HubRelay.gs)
 // ขอเฉพาะคอลัมน์ที่ใช้ (สคริปต์ตรวจรายการอนุญาตซ้ำอีกชั้น) · present = ส่งแค่ “มี/ไม่มีค่า” ไม่ส่งเนื้อข้อมูล (เช่น ทะเบียนรถ)
 export const RELAY_COLS = {
   studentMoto: { cols: ['Timestamp', 'RefCode', 'วิทยาเขต', 'คณะ/สถาบัน/ส่วนงาน', 'ประเภทนักศึกษา', 'ระดับการศึกษา', 'ประเภทเครื่องยนต์', 'จำนวนรถ'], present: ['รถ1_ทะเบียน', 'รถ2_ทะเบียน', 'รถ3_ทะเบียน'] },
+  cctv: { cols: ['refCode', 'timestamp', 'requesterType', 'status', 'พบภาพ/ไม่พบภาพ', 'footageFound', 'closedDate', 'venue'], present: [] },      // รอบ 14.5: ไม่มีชื่อ/บัตร/อีเมล/โทร/รายละเอียด
   ruenthai: { cols: ['Timestamp', 'Ref_Code', 'Group_Type', 'Group_Label', 'User_SubType', 'Faculty_Dept', 'Sub_Unit_Project', 'Car_Count', 'Car1_Type', 'Car2_Type', 'LPR_Status'], present: ['Car1_Plate', 'Car2_Plate'] }
 };
 let relayMemo = null;
@@ -393,14 +428,14 @@ const mapSt = { 'รับของคืนแล้ว': 'returned', 'ช่�
 // รอบ 12: อ่านแต่ละชุดพร้อมกัน (ชุดช้าไม่หน่วงชุดอื่น) · เลือกชุดได้ด้วย scope (allowlist) · ผลรวมของแต่ละชุด (ไม่มีข้อมูลบุคคล) แคชข้ามเครื่องรับคำขอได้ไม่เกิน 2 นาที
 //   checkedAt = เวลาที่ตอบคำขอนี้ · sourceReadAt[ชุด] = เวลาที่อ่านต้นทางของชุดนั้นจริง (ไม่ใช้เวลาตอบแคชแทนเวลาอ่านต้นทาง)
 // รอบ 14: inc = เหตุการณ์อย่างเดียว (หน้า traffic ไม่ต้องรอแหล่งอื่น) · rest = L&F + รถเข้า · core/all คงไว้เพื่อความเข้ากันได้
-export const STATS_SCOPES = { all: ['incidents', 'lostfound', 'lostfoundYear', 'gate', 'studentMoto', 'ruenthai', 'anywheel'], core: ['incidents', 'lostfound', 'lostfoundYear', 'gate'], inc: ['incidents'], rest: ['lostfound', 'lostfoundYear', 'gate'], private: ['studentMoto', 'ruenthai'], aw: ['anywheel'] };      // รอบ 14.3: aw = Anywheel (คำขอแยก ไม่ให้ชุดหลักรอ)
+export const STATS_SCOPES = { cctv: ['cctv'], all: ['incidents', 'lostfound', 'lostfoundYear', 'gate', 'studentMoto', 'ruenthai', 'anywheel', 'cctv'], core: ['incidents', 'lostfound', 'lostfoundYear', 'gate'], inc: ['incidents'], rest: ['lostfound', 'lostfoundYear', 'gate'], private: ['studentMoto', 'ruenthai'], aw: ['anywheel'] };      // รอบ 14.3: aw = Anywheel (คำขอแยก ไม่ให้ชุดหลักรอ)
 // รอบ 14: ผลรวมที่อ่านสำเร็จล่าสุดรายแหล่ง (last-known-good) เก็บใน D1 เดิม ตาราง stats_lkg (แยกจากข้อมูลธุรกิจ · เฉพาะผลรวม ไม่มีข้อมูลบุคคล)
 //   ใช้เมื่อรอบนี้อ่านต้นทางไม่สำเร็จเท่านั้น · อายุไม่เกิน 7 วัน · คีย์ผูกรุ่นค่าตั้งแหล่ง/ตัวกลาง (cfgKey) · ตอบเป็น stale[k] = { at, error } ไม่ใส่ใน sourceReadAt
 export const LKG_MAX = 7 * 86400e3;
 const lkgCfg = async (env, k, deps) => STATS_SCHEMA + '-' + cacheEpoch + '|' + (await srcKey(env, PART_SRC[k], deps)).mk;      // ผูกค่าตั้งของแหล่งนั้น (ไม่ขึ้นกับ scope ที่ขอ)
 async function lkgGet(env, k, cfg, now, deps) { try { const r = await env.DB.prepare('SELECT at, frag FROM stats_lkg WHERE k = ? AND cfg = ?').bind(k, cfg).first(); if (!r || typeof r.at !== 'number' || !(now - r.at >= 0 && now - r.at <= LKG_MAX)) return null; const f = JSON.parse(r.frag); return f && typeof f === 'object' && !Array.isArray(f) ? { at: r.at, frag: f } : null; } catch (e) { logErr('lkg-read-error', { part: k, stage: 'lkg-read' }, e, env, deps); return null; } }      // รอบ 14.1: รูปแบบผิด/หมดอายุ → ไม่มีผลสำรอง
 async function lkgPut(env, k, cfg, at, frag, deps) { try { await env.DB.prepare('INSERT INTO stats_lkg(k, cfg, at, frag) VALUES(?, ?, ?, ?) ON CONFLICT(k) DO UPDATE SET cfg = excluded.cfg, at = excluded.at, frag = excluded.frag WHERE excluded.at >= stats_lkg.at OR excluded.cfg <> stats_lkg.cfg').bind(k, cfg, at, JSON.stringify(frag)).run(); return true; } catch (e) { logErr('lkg-write-error', { part: k, stage: 'lkg-write' }, e, env, deps); return false; } }      // รอบ 14.1: เก็บไม่ได้ไม่กระทบคำตอบ แต่ต้องมีหลักฐานใน log
-const STATS_TTL = 120e3, STATS_SCHEMA = 's12', PART_SRC = { incidents: 'incidents', lostfound: 'lostfound', lostfoundYear: 'lfYear', gate: 'gate', studentMoto: 'studentMoto', ruenthai: 'ruenthai', anywheel: 'anywheel' };
+const STATS_TTL = 120e3, STATS_SCHEMA = 's12', PART_SRC = { cctv: 'cctv', incidents: 'incidents', lostfound: 'lostfound', lostfoundYear: 'lfYear', gate: 'gate', studentMoto: 'studentMoto', ruenthai: 'ruenthai', anywheel: 'anywheel' };
 let cacheEpoch = 0;
 const hashStr = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36); };
 async function liveStats(env, deps, scope) {
@@ -452,6 +487,12 @@ async function liveStats(env, deps, scope) {
   };
   // รอบ 10: นักศึกษา–รถจักรยานยนต์ (Registrations_Motorcycle) — ยอดรวมคิดฝั่งบริการเท่านั้น ไม่ส่งรายการรายคนลงหน้าเว็บ
   P.studentMoto = async (out) => { const t = await table(env, 'studentMoto', deps); out.studentMoto = studentMotoSummary(t, bkk(t.at)); return t.at; };
+  P.cctv = async (out) => { const t = await table(env, 'cctv', deps), a = cctvAggregate(t), q = a.quality;
+    out.cctv = { status: 'connected', source: 'Sheet “CCTV Request System - มหาวิทยาลัยมหิดล” แท็บ “CCTV_Requests” (อ่านสดผ่านตัวกลาง · เฉพาะคอลัมน์สถิติ)', readAt: bkk(t.at), ...a,
+      definition: 'คำขอ = เลขอ้างอิง (refCode) ไม่ซ้ำ · เดือน = วันที่สร้างคำขอ (timestamp เวลาไทย) · ผลตรวจภาพจากคอลัมน์ “พบภาพ/ไม่พบภาพ” (ว่าง = ไม่ได้ระบุ ไม่ถือว่าไม่พบ)',
+      notes: [q.noRef || q.duplicateRef || q.dateFromRef || q.noDate ? 'ตรวจคุณภาพ: ' + [q.noRef && 'แถวไม่มีเลขอ้างอิง ' + q.noRef + ' (ไม่นับ)', q.duplicateRef && 'เลขอ้างอิงซ้ำ ' + q.duplicateRef + ' (นับครั้งเดียว)', q.dateFromRef && 'ใช้วันที่จากเลขอ้างอิง ' + q.dateFromRef, q.noDate && 'ไม่มีวันที่ ' + q.noDate + ' (นับในยอดรวม ไม่อยู่ในรายเดือน)'].filter(Boolean).join(' · ') : 'ตรวจคุณภาพ: ' + q.rowsTotal + ' แถว เลขอ้างอิงไม่ซ้ำ วันที่ครบทุกแถว',
+        (a.byUnit['MLC'] || 0) + (a.byUnit['LA'] || 0) + (a.byUnit['PMH'] || 0) ? 'มีคำขอของหน่วยงาน MLC / LA / PMH ในแท็บนี้' : 'คำขอทั้งหมดเป็นพื้นที่ส่วนกลาง · แท็บ MLC / อาคารสิริวิทยา / มหิดลสิทธาคาร ยังไม่มีคำขอ (รุ่นแยกหน่วยงานยังไม่เปิดใช้)'] };
+    return t.at; };
   P.ruenthai = async (out) => { const t = await table(env, 'ruenthai', deps); out.ruenthai = ruenthaiSummary(t, bkk(t.at)); return t.at; };
   const rc = names.some((k) => PRIVATE_SRC.has(PART_SRC[k])) ? await relayCfg(env, deps) : null;
   const cfgKey = STATS_SCHEMA + '-' + RELAY_VERSION + '-' + cacheEpoch + '-' + hashStr(JSON.stringify(SOURCES(env)) + '|' + (rc ? rc.rev : '') + '|' + str(env.HUB_GS_URL));       // ผูกกับแหล่ง/รุ่นโค้ด/ตัวกลาง (ไม่มีค่าลับในคีย์)
@@ -710,7 +751,7 @@ async function relayCheck(env, deps, cfg) {
   try { const g = await table(env, 'gps', deps), i = g.head.indexOf('Photo_File_ID'), id = i < 0 ? '' : (g.rows.map((r) => driveId(r[i])).filter(Boolean)[0] || '');
     if (id) { const j = await relayCall(env, deps, { action: 'img', id, w: 400 }, cfg); out.image = /^image\//.test(str(j.mime)) && j.b64 ? 'ok' : 'relay-error'; } }
   catch (e) { out.image = e instanceof Err ? e.code : 'relay-error'; }
-  out.ok = out.ping === 'ok' && Object.values(out.tables).every((x) => /^ok:/.test(x)) && (out.image === 'ok' || out.image === 'skipped');
+  out.ok = out.ping === 'ok' && Object.entries(out.tables).every(([k, x]) => /^ok:/.test(x) || RELAY_OPTIONAL.has(k)) && (out.image === 'ok' || out.image === 'skipped');      // รอบ 14.5: ตาราง cctv เป็นส่วนเสริม (ตัวกลาง r13 ยังลงทะเบียน/ใช้งานแหล่งเดิมได้)
   return out;
 }
 async function relayConfirm(request, env, deps) {

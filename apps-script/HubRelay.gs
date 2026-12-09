@@ -13,11 +13,14 @@
  * วิธีติดตั้ง: ดู docs/ส่งมอบรอบ10.md หัวข้อ “เปิดตัวกลางอ่านข้อมูลส่วนตัว”
  */
 var RELAY_HUB = 'https://mu-traffic-hub.pages.dev';
-var RELAY_VERSION = 'r13';                            // ต้องตรงกับ RELAY_VERSION ใน worker/src/index.js
+var RELAY_VERSION = 'r14';                            // ต้องตรงกับ RELAY_VERSION ใน worker/src/index.js
 var RELAY_ENROLL_TOKEN = '__ENROLL_TOKEN__';          // token ใช้ครั้งเดียว (หมดอายุภายใน 7 วัน) · กู้คืน: ผู้ดูแลออก token ใหม่ แล้วใส่ใน Script Properties → ENROLL_TOKEN (ไม่ต้องแก้โค้ด)
 var RELAY_TABLES = {
   studentMoto: { id: '1v0LYqEkWIb3MaNKqp1T50tBlDmYn7UP8xl36cPlpllQ', tab: 'Registrations_Motorcycle', gid: '1304328494',
     cols: ['Timestamp', 'RefCode', 'วิทยาเขต', 'คณะ/สถาบัน/ส่วนงาน', 'ประเภทนักศึกษา', 'ระดับการศึกษา', 'ประเภทเครื่องยนต์', 'จำนวนรถ'], present: ['รถ1_ทะเบียน', 'รถ2_ทะเบียน', 'รถ3_ทะเบียน'] },
+  // r14 (รอบ 14.5): สถิติคำขอดูกล้อง CCTV — เฉพาะคอลัมน์สถิติ (ไม่มีชื่อ เลขบัตร อีเมล โทรศัพท์ ทะเบียนรถ หรือรายละเอียดคำขอ/บันทึกเจ้าหน้าที่)
+  cctv: { id: '1y1opqw6CWILLoaLf-JMJIm2HLzx6Nlv8kvBmtUWZtPE', tab: 'CCTV_Requests', gid: '15166142',
+    cols: ['refCode', 'timestamp', 'requesterType', 'status', 'พบภาพ/ไม่พบภาพ', 'footageFound', 'closedDate', 'venue'], present: [] },
   ruenthai: { id: '1CcOw6B9ajfga0TptvO15XnwIfC9IrW1Oh2kR1doAHZA', tab: 'RuenThai_Survey', gid: '873571277',
     cols: ['Timestamp', 'Ref_Code', 'Group_Type', 'Group_Label', 'User_SubType', 'Faculty_Dept', 'Sub_Unit_Project', 'Car_Count', 'Car1_Type', 'Car2_Type', 'LPR_Status'], present: ['Car1_Plate', 'Car2_Plate'] }
 };

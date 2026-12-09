@@ -39,7 +39,14 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAFklEQVR
 export const control = { sourceDown: false, clock: 0, downGid: {}, gidDelay: {}, scope500: {}, bodyFail: {}, raySeq: 0 };      // รอบ 14.1: scope500 = คำขอทั้ง scope ล้มระดับ HTTP · bodyFail = ต้นทางส่งหัวแล้วเนื้อหาขาด      // clock = เลื่อนนาฬิกาของบริการ (ms) เพื่อทดสอบ TTL โดยไม่ต้องรอจริง
 // รอบ 10: ตัวกลางอ่านไฟล์ส่วนตัว (MOCK) — เปิดไว้เป็นค่าเริ่มต้น (/__test/relay/off = ยังไม่ได้ติดตั้ง) · ภาพ GPS เป็นไฟล์ส่วนตัว อ่านได้เฉพาะผ่านตัวกลาง
 const REL = 'https://script.google.com/macros/s/MOCKRELAYDEVSERVER0000000000001/exec', RSEC = 'f'.repeat(64), PRIVATE_IMG = new Set([ID(51)]);
+// รอบ 14.5: CCTV_Requests จำลอง (ชื่อ/บัตรเป็นค่าสมมติ — ต้องไม่หลุดออกจากตัวกลาง) · /__test/cctv/add = คำขอใหม่ 8 ธ.ค. · /off = ตัวกลางรุ่นเดิม (ไม่มีตาราง) · /on = คืนค่า
+const CC_H = ['refCode', 'timestamp', 'fname', 'idCard', 'requesterType', 'status', 'พบภาพ/ไม่พบภาพ', 'venue'];
+const ccBase = () => [CC_H, ['CCTV-20260417-A001', '2026-04-17T06:07:32.138Z', 'ชื่อสมมติ', '1100000000000', 'นักศึกษา', 'ปิดเคส', 'พบ', ''], ['CCTV-20261103-A002', '2026-11-03T04:11:25.184Z', '', '', 'บุคลากร', 'ปิดเคส', 'ไม่พบ', ''],
+  ['CCTV-20261111-A003', '2026-11-11T13:10:52.950Z', '', '', 'นักศึกษา', 'ปิดเคส', '', ''], ['CCTV-20261124-A004', '2026-11-24T05:19:29.943Z', '', '', 'เจ้าหน้าที่ภายนอก', 'รอดำเนินการ', '', 'common'],
+  ['CCTV-20261124-A004', '2026-11-24T05:19:30.000Z', '', '', 'เจ้าหน้าที่ภายนอก', 'รอดำเนินการ', '', 'common']];
+let ccOff = false;
 const RT = {
+  cctv: ccBase(),
   studentMoto: [['Timestamp', 'RefCode', 'วิทยาเขต', 'คณะ/สถาบัน/ส่วนงาน', 'ชื่อ-นามสกุล', 'ประเภทนักศึกษา', 'ระดับการศึกษา', 'ประเภทเครื่องยนต์', 'จำนวนรถ', 'รถ1_ทะเบียน', 'รถ2_ทะเบียน', 'รถ3_ทะเบียน'],
     ['6/7/2026, 15:07:04', 'MR-1', 'วิทยาเขตศาลายา', 'คณะสมมติ ก', 'ชื่อนักศึกษาสมมติ', '', '', 'สันดาป', '1', 'กข1', '', ''], ['7/7/2026, 10:00:00', 'MR-2', 'วิทยาเขตพญาไท', 'คณะสมมติ ข', 'ชื่อนักศึกษาสมมติ', '', '', 'ไฟฟ้า', '2', 'กข2', '', ''],
     ['8/7/2026, 10:00:00', 'MR-3', 'วิทยาเขตศาลายา', 'คณะสมมติ ก', 'ชื่อนักศึกษาสมมติ', '', '', 'สันดาป', '1', 'กข3', '', '']],
@@ -54,6 +61,7 @@ const fetchMock = async (u, o) => { u = String(u); let m = /export\?format=csv&g
   if (/\/gviz\/tq\?/.test(u)) { if (awDown) throw new TypeError('fetch failed'); return new Response(gvizBody(AW_ROWS), { headers: { 'content-type': 'application/javascript' } }); }
   if (u === REL) { const b = JSON.parse(o.body); if (b.secret !== RSEC) return Response.json({ ok: false, code: 'forbidden' });
     if (b.action === 'ping') return Response.json({ ok: true, v: 'r13' });
+    if (b.action === 'table' && (!RT[b.source] || (b.source === 'cctv' && ccOff))) return Response.json({ ok: false, code: 'unknown-source' });
     if (b.action === 'table') { const T = RT[b.source], want = b.cols.concat(b.present), ix = want.map((c) => T[0].indexOf(c)); return Response.json({ ok: true, rows: [want].concat(T.slice(1).map((r) => ix.map((i, k) => (k < b.cols.length ? r[i] : (r[i] ? '1' : ''))))) }); }
     if (b.action === 'img') return PRIVATE_IMG.has(b.id) ? Response.json({ ok: true, mime: 'image/png', b64: PNG.toString('base64') }) : Response.json({ ok: false, code: 'not-allowed' });
     return Response.json({ ok: false, code: 'unknown-action' }); }
@@ -64,7 +72,7 @@ const fetchMock = async (u, o) => { u = String(u); let m = /export\?format=csv&g
   m = /drive\.google\.com\/thumbnail\?id=([-\w]+)/.exec(u); if (m) return PRIVATE_IMG.has(m[1]) ? new Response('<html>Sign in</html>', { headers: { 'content-type': 'text/html' } }) : new Response(PNG, { headers: { 'content-type': 'image/png' } });
   return new Response('', { status: 404 }); };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', png: 'image/png', svg: 'image/svg+xml' };
-const env = { DB, ADMIN_CODES: '4567', SHEET_MAIN: 'M', SHEET_LF: 'L', SHEET_OPS: 'O', SHEET_EVENTS: 'E', SHEET_GPS: 'G', SHEET_VEH_STUDENT: 'V', SHEET_RUENTHAI: 'R', SHEET_ANYWHEEL: 'AW', AI_MODEL: '@cf/mock/model',
+const env = { DB, ADMIN_CODES: '4567', SHEET_MAIN: 'M', SHEET_LF: 'L', SHEET_OPS: 'O', SHEET_EVENTS: 'E', SHEET_GPS: 'G', SHEET_VEH_STUDENT: 'V', SHEET_RUENTHAI: 'R', SHEET_CCTV: 'CC', SHEET_ANYWHEEL: 'AW', AI_MODEL: '@cf/mock/model',
   AI: { run: async () => ({ response: '[คำตอบจากบริการ AI จำลอง] เดือน พ.ย. 2569 มีเหตุการณ์รวม 6 เหตุการณ์ (ข้อมูลตามช่วงที่ระบุ)' }) },
   ASSETS: { fetch: async (req) => { let p = new URL(req.url).pathname; if (p === '/') p = '/index.html'; const f = path.join(SITE, p); return f.startsWith(SITE) && fs.existsSync(f) && fs.statSync(f).isFile() ? new Response(fs.readFileSync(f), { headers: { 'content-type': TYPES[p.split('.').pop()] || 'application/octet-stream' } }) : new Response('Not found', { status: 404 }); } } };
 export function start(port, opt = {}) {
@@ -76,6 +84,7 @@ export function start(port, opt = {}) {
       if (rq.url.endsWith('on')) { const a = inc(21, t, 'อุบัติเหตุจากยานพาหนะ', '13.7951, 100.3221', '0', '-'), b = inc(22, t, 'รับส่งผู้ป่วย', '-', '1', P1('นักศึกษา'));
         a[10] = 'รถจักรยานยนต์'; a[11] = 'นักศึกษา'; a[12] = 'รถยนต์'; a[13] = 'บุคลากร'; a[4] = '11:25'; a[23] = D(ID(61)) + ', ' + D(ID(62)); b[4] = '8:10'; INC.push(a, b); }
       _reset(); rs.end('ok'); return; }
+    if (rq.url.startsWith('/__test/cctv/')) { const a = rq.url.slice(13); if (a === 'add') RT.cctv.push(['CCTV-20261208-A005', '2026-12-08T09:00:00.000Z', '', '', 'นักศึกษา', 'รอดำเนินการ', '', 'common']); if (a === 'reset') RT.cctv = ccBase(); if (a === 'off' || a === 'on') ccOff = a === 'off'; rs.end('ok'); return; }
     if (rq.url.startsWith('/__test/relay/')) { relayOn(rq.url.endsWith('on')); _reset(); rs.end('ok'); return; }
     if (rq.url.startsWith('/__test/gidDelay/')) { const [, , , g, ms] = rq.url.split('/'); control.gidDelay[g] = +ms || 0; rs.end('ok'); return; }      // รอบ 14
     if (rq.url.startsWith('/__test/scope500/')) { const [, , , sc, st] = rq.url.split('/'); control.scope500[sc] = st === 'on' ? 'json' : st === 'html' ? 'html' : false; rs.end('ok'); return; }

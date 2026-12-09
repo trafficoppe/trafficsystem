@@ -75,6 +75,10 @@ function applyLive(stats, extra, live) {
     X.anywheel = Object.assign({}, X.anywheel || {}, live.anywheel, { snapshot: false });
     if (RD.anywheel) L.topics.anywheel = RD.anywheel;
   }
+  if (live.cctv) {
+    M.cctv = Object.assign({}, M.cctv || {}, live.cctv, { snapshot: false });
+    if (RD.cctv) L.topics.cctv = RD.cctv;
+  }
   const vr = M.vehicleRegistration;
   if (vr) {
     if (live.studentMoto) {
@@ -97,6 +101,7 @@ function applyLive(stats, extra, live) {
   return L;
 }
 var WHY = {
+  "relay-unknown-source": "\u0E15\u0E31\u0E27\u0E01\u0E25\u0E32\u0E07\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E02\u0E2D\u0E07\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E22\u0E31\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E23\u0E38\u0E48\u0E19\u0E40\u0E14\u0E34\u0E21 (\u0E15\u0E49\u0E2D\u0E07\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E40\u0E1B\u0E47\u0E19 r14 \u0E08\u0E36\u0E07\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E19\u0E35\u0E49\u0E44\u0E14\u0E49)",
   "relay-not-configured": "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07\u0E15\u0E31\u0E27\u0E01\u0E25\u0E32\u0E07\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E02\u0E2D\u0E07\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07",
   "relay-login-required": "\u0E15\u0E31\u0E27\u0E01\u0E25\u0E32\u0E07\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 Deploy \u0E41\u0E1A\u0E1A\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E2B\u0E49\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E40\u0E23\u0E35\u0E22\u0E01\u0E44\u0E14\u0E49",
   "relay-forbidden": "\u0E04\u0E48\u0E32\u0E25\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E15\u0E31\u0E27\u0E01\u0E25\u0E32\u0E07\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07",
@@ -208,8 +213,9 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
   const c = M.cctv;
   if (c && c.monthly && use.has("cctv")) {
     src.cctv = "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV";
-    c.monthly.forEach((r) => add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV (\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07)", mTh(r.month), n(r.count) + " \u0E04\u0E33\u0E02\u0E2D", dTh(c.updated)));
-    add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV (\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07)", "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", n(c.total) + " \u0E04\u0E33\u0E02\u0E2D \xB7 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E02\u0E2D\u0E07 MLC, LA, PMH", dTh(c.updated));
+    const cAt = dTh(LI.topics && LI.topics.cctv ? LI.topics.cctv : c.readAt || c.checkedAt || c.updated), kv = (o) => Object.keys(o || {}).filter((k) => o[k]).map((k) => k + " " + n(o[k])).join(", ");
+    c.monthly.slice(-12).forEach((r) => add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", mTh(r.month), n(r.count) + " \u0E04\u0E33\u0E02\u0E2D" + (r.byStatus ? " (" + kv(r.byStatus) + ")" : ""), cAt));
+    add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", n(c.total) + " \u0E04\u0E33\u0E02\u0E2D" + (c.byStatus ? " \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30: " + kv(c.byStatus) : "") + (c.footage ? " \xB7 \u0E1C\u0E25\u0E15\u0E23\u0E27\u0E08\u0E20\u0E32\u0E1E: " + kv(c.footage) : "") + (c.updated ? " \xB7 \u0E04\u0E33\u0E02\u0E2D\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 " + dTh(c.updated) : "") + (c.byUnit && (c.byUnit.MLC || c.byUnit.LA || c.byUnit.PMH) ? " \xB7 \u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D\u0E02\u0E2D\u0E07 MLC/LA/PMH" : " \xB7 \u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E40\u0E1B\u0E47\u0E19\u0E1E\u0E37\u0E49\u0E19\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07 (\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D\u0E02\u0E2D\u0E07 MLC, LA, PMH)"), cAt);
   }
   const aw = X.anywheel;
   if (aw && aw.monthly && use.has("anywheel")) {
@@ -261,7 +267,7 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
       add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14)", "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2B\u0E21\u0E27\u0E14 (\u0E2B\u0E19\u0E48\u0E27\u0E22: \u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \u0E22\u0E01\u0E40\u0E27\u0E49\u0E19\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E40\u0E1B\u0E47\u0E19\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01)", "\u0E01\u0E25\u0E38\u0E48\u0E21: " + topObj(R.byGroup, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49: " + topObj(R.bySubType, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16 (\u0E19\u0E31\u0E1A\u0E0A\u0E48\u0E2D\u0E07\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01): " + topObj(R.byCarType, 8, "\u0E0A\u0E48\u0E2D\u0E07") + " \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30\u0E01\u0E25\u0E49\u0E2D\u0E07 LPR (\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E15\u0E48\u0E2D\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E09\u0E1A\u0E31\u0E1A \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E04\u0E31\u0E19): " + topObj(R.byLpr, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E04\u0E13\u0E30/\u0E2A\u0E48\u0E27\u0E19\u0E07\u0E32\u0E19 (\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E41\u0E23\u0E01): " + topObj(R.byFaculty, 6, "\u0E09\u0E1A\u0E31\u0E1A"), dTh(R.checkedAt));
     } else add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14" + (rt.liveErr ? " \u2014 \u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08: " + why(rt.liveErr) : "") + ")", dTh(rt.from) + " \u2013 " + dTh(rt.to), "\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E07\u0E40\u0E02\u0E49\u0E32\u0E21\u0E32 " + n(rt.total) + " \u0E09\u0E1A\u0E31\u0E1A \u2014 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E22\u0E2D\u0E14\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \xB7 \u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B\u0E44\u0E21\u0E48\u0E21\u0E35\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E32\u0E23\u0E41\u0E22\u0E01\u0E01\u0E25\u0E38\u0E48\u0E21", dTh(rt.checkedAt));
   }
-  [["cctv", c && c.monthly, "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV (\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07)", c && c.updated], ["anywheel", aw && aw.monthly, "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel", aw && (LI.topics && LI.topics.anywheel || aw.readAt || aw.checkedAt), aw && !aw.snapshot], ["tram", tr && tr.monthly, "\u0E23\u0E16\u0E23\u0E32\u0E07\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E1E\u0E34\u0E40\u0E28\u0E29", tr && tr.updated]].forEach((x) => {
+  [["cctv", c && c.monthly, "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", c && (LI.topics && LI.topics.cctv || c.readAt || c.checkedAt || c.updated), c && c.readAt && !c.snapshot], ["anywheel", aw && aw.monthly, "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel", aw && (LI.topics && LI.topics.anywheel || aw.readAt || aw.checkedAt), aw && !aw.snapshot], ["tram", tr && tr.monthly, "\u0E23\u0E16\u0E23\u0E32\u0E07\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E1E\u0E34\u0E40\u0E28\u0E29", tr && tr.updated]].forEach((x) => {
     if (!use.has(x[0]) || !x[1] || !x[1].length || x[1].some((r) => r.month === curM)) return;
     add(x[2], "\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49 " + mTh(curM), "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49" + (x[4] ? "\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07" : "\u0E43\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B") + " \u2014 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E04\u0E37\u0E2D " + mTh(x[1][x[1].length - 1].month), dTh(x[3]));
   });
@@ -279,7 +285,7 @@ function numbersOk(reply, factsText, question) {
   let body = String(reply).replace(/^\s*\d{1,2}[.)]\s/gm, "").replace(new RegExp("(?:\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\\s*)?\\b\\d{1,2}\\s*(?:-|\u2013|\u0E16\u0E36\u0E07)?\\s*(?:\\d{1,2}\\s*)?" + MONTH_RX, "g"), " ").replace(/วันที่\s*\d{1,2}\b/g, " ").replace(/\b\d{1,2}[:.]\d{2}\s*น\./g, " ").replace(/\b\d{1,2}[:.]\d{2}(?::\d{2})?\b/g, " ").replace(/\b(?:256\d|257\d|201[7-9]|202\d|203[0-2])\b/g, " ").replace(/#[a-z0-9-]+/g, " ");
   return norm(body).every((x) => allowed.has(x));
 }
-var TOPIC_PARTS = { incidents: ["incidents"], lostfound: ["lostfound", "lostfoundYear"], gate: ["gate"], vehicle: ["studentMoto"], ruenthai: ["ruenthai"], anywheel: ["anywheel"] };
+var TOPIC_PARTS = { cctv: ["cctv"], incidents: ["incidents"], lostfound: ["lostfound", "lostfoundYear"], gate: ["gate"], vehicle: ["studentMoto"], ruenthai: ["ruenthai"], anywheel: ["anywheel"] };
 function partsFor(topics) {
   const s = /* @__PURE__ */ new Set();
   topics.forEach((t) => (TOPIC_PARTS[t] || []).forEach((p) => s.add(p)));
@@ -350,14 +356,14 @@ function actionsFor(topics, q, ctx, nowMs) {
   return out.slice(0, 4);
 }
 var EV_NAME = { incidents: "\u0E23\u0E32\u0E22\u0E07\u0E32\u0E19\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C", lostfound: "Lost & Found", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", anywheel: "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel", tram: "\u0E23\u0E16\u0E23\u0E32\u0E07\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E1E\u0E34\u0E40\u0E28\u0E29", guard: "\u0E04\u0E27\u0E32\u0E21\u0E1E\u0E36\u0E07\u0E1E\u0E2D\u0E43\u0E08 \u0E23\u0E1B\u0E20.", vehicle: "\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30", ops: "\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E02\u0E2D\u0E07\u0E07\u0E32\u0E19\u0E08\u0E23\u0E32\u0E08\u0E23", ruenthai: "\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22" };
-var EV_PART = { incidents: "incidents", lostfound: "lostfoundYear", gate: "gate", vehicle: "studentMoto", ruenthai: "ruenthai", anywheel: "anywheel" };
+var EV_PART = { cctv: "cctv", incidents: "incidents", lostfound: "lostfoundYear", gate: "gate", vehicle: "studentMoto", ruenthai: "ruenthai", anywheel: "anywheel" };
 function evidenceFor(topics, stats, extra, liveInfo) {
   const M = stats && stats.modules || {}, X = extra || {}, LI = liveInfo || { topics: {}, errors: {} }, d = (s) => s ? dTh(String(s).slice(0, 16).replace("T", " ")) : "";
   const snapAt = {
     incidents: M.incidents && M.incidents.updated,
     lostfound: M.lostfound && M.lostfound.updated,
     gate: M.gate && M.gate.updated,
-    cctv: M.cctv && M.cctv.updated,
+    cctv: M.cctv && (M.cctv.checkedAt || M.cctv.updated),
     anywheel: X.anywheel && X.anywheel.updated,
     tram: X.tram && X.tram.updated,
     guard: M.guardSatisfaction && M.guardSatisfaction.central && M.guardSatisfaction.central.updated,
@@ -444,7 +450,7 @@ var Err = class extends Error {
     this.extra = extra;
   }
 };
-var WORKER_REV = "r14.4";
+var WORKER_REV = "r14.5";
 var SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin", "x-hub-rev": WORKER_REV };
 var redact = (t) => String(t == null ? "" : t).replace(/https?:\/\/[^\s'")]+/g, "<url>").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "<email>").replace(/[A-Za-z0-9_-]{24,}/g, "<id>").replace(/\d{6,}/g, "<n>");
 var DIAG_ROUTES = /* @__PURE__ */ new Set(["/api/stats", "/api/data", "/api/img", "/api/chat", "/api/me", "/api/login", "/api/logout", "/api/roster", "/api/health", "/api/relay"]);
@@ -559,6 +565,8 @@ var SOURCES = (env) => ({
   events: [env.SHEET_EVENTS, "0"],
   gps: [env.SHEET_GPS, "1074767452"],
   // รอบ 10: Sheet ส่วนตัว (ไม่ได้แชร์ลิงก์) → อ่านผ่าน Apps Script ของเจ้าของไฟล์ (apps-script/HubRelay.gs) เท่านั้น · ตรวจชื่อแท็บ/gid แล้ว 16 พ.ย. 2569
+  cctv: [env.SHEET_CCTV, "15166142"],
+  // รอบ 14.5: CCTV Request System → CCTV_Requests (Sheet ส่วนตัว → อ่านผ่าน HubRelay เท่านั้น · ไม่เปลี่ยนการแชร์)
   studentMoto: [env.SHEET_VEH_STUDENT, "1304328494"],
   // MU ฐานข้อมูลลงทะเบียนยานพาหนะ นักศึกษา → Registrations_Motorcycle (gid 1053059692 = Registrations ไม่ใช่รถจักรยานยนต์)
   ruenthai: [env.SHEET_RUENTHAI, "873571277"],
@@ -566,7 +574,8 @@ var SOURCES = (env) => ({
   anywheel: [env.SHEET_ANYWHEEL, "0"]
   // รอบ 14.3: “ข้อมูล Anywheel new” → แท็บ ข้อมูลรายวัน (รหัสไฟล์อยู่ใน env ของ Pages ไม่อยู่ใน Repository)
 });
-var PRIVATE_SRC = /* @__PURE__ */ new Set(["studentMoto", "ruenthai"]);
+var PRIVATE_SRC = /* @__PURE__ */ new Set(["studentMoto", "ruenthai", "cctv"]);
+var RELAY_OPTIONAL = /* @__PURE__ */ new Set(["cctv"]);
 var GVIZ_SRC = /* @__PURE__ */ new Set(["anywheel"]);
 var AW_COLS = { date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48", month: "\u0E40\u0E14\u0E37\u0E2D\u0E19", trips: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E04\u0E23\u0E31\u0E49\u0E07", meters: "\u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07(\u0E40\u0E21\u0E15\u0E23)", km: "\u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07(\u0E01\u0E21.)", minutes: "\u0E40\u0E27\u0E25\u0E32\u0E01\u0E32\u0E23\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19(\u0E19\u0E32\u0E17\u0E35)" };
 async function readGviz(env, key, deps, src) {
@@ -638,6 +647,68 @@ function awNotes(a) {
   const bad = [q.unassigned && "\u0E41\u0E16\u0E27\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 " + q.unassigned, q.badTrips && "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E04\u0E23\u0E31\u0E49\u0E07\u0E1C\u0E34\u0E14\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A " + q.badTrips, q.missingTrips && "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E04\u0E23\u0E31\u0E49\u0E07\u0E27\u0E48\u0E32\u0E07 " + q.missingTrips, q.badKm && "\u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07\u0E1C\u0E34\u0E14\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A " + q.badKm, q.kmConflicts && "\u0E40\u0E21\u0E15\u0E23/\u0E01\u0E21. \u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19 " + q.kmConflicts, q.duplicateDates && "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E0B\u0E49\u0E33 " + q.duplicateDates, q.dateAmbiguous && "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 " + q.dateAmbiguous].filter(Boolean);
   n2.push(bad.length ? "\u0E15\u0E23\u0E27\u0E08\u0E04\u0E38\u0E13\u0E20\u0E32\u0E1E: " + bad.join(" \xB7 ") + " \u0E41\u0E16\u0E27 (\u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A\u0E23\u0E27\u0E21\u0E43\u0E19\u0E22\u0E2D\u0E14/\u0E23\u0E32\u0E22\u0E07\u0E32\u0E19\u0E44\u0E27\u0E49 \u0E44\u0E21\u0E48\u0E15\u0E31\u0E14\u0E17\u0E34\u0E49\u0E07\u0E40\u0E07\u0E35\u0E22\u0E1A \u0E46)" : "\u0E15\u0E23\u0E27\u0E08\u0E04\u0E38\u0E13\u0E20\u0E32\u0E1E: " + q.rowsTotal + " \u0E41\u0E16\u0E27 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32\u0E1C\u0E34\u0E14\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E0B\u0E49\u0E33 \u0E2B\u0E23\u0E37\u0E2D\u0E41\u0E16\u0E27\u0E17\u0E35\u0E48\u0E08\u0E31\u0E14\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49");
   return n2;
+}
+var CCTV_UNIT = { "": "\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07 (\u0E07\u0E32\u0E19\u0E08\u0E23\u0E32\u0E08\u0E23\u0E2F)", common: "\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07 (\u0E07\u0E32\u0E19\u0E08\u0E23\u0E32\u0E08\u0E23\u0E2F)", mlc: "MLC", la: "LA", pmh: "PMH" };
+function cctvDT(v) {
+  const s = str(v);
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
+    const t = Date.parse(s);
+    return isNaN(t) ? "" : bkk(t);
+  }
+  return normDT(s);
+}
+function cctvAggregate(t) {
+  const H = t.head.map((h) => str(h)), ix = (n2) => H.indexOf(n2), iRef = ix("refCode"), iTs = ix("timestamp"), iReq = ix("requesterType"), iSt = ix("status"), iFp = ix("\u0E1E\u0E1A\u0E20\u0E32\u0E1E/\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E20\u0E32\u0E1E"), iFf = ix("footageFound"), iVen = ix("venue");
+  if (iRef < 0 || iTs < 0 || iSt < 0) throw new Err(502, "source-schema", { missing: ["refCode", "timestamp", "status"].filter((n2) => ix(n2) < 0) });
+  const g = (r, i) => i >= 0 ? str(r[i]) : "", q = { rowsTotal: 0, noRef: 0, duplicateRef: 0, dateFromRef: 0, noDate: 0 }, seen = /* @__PURE__ */ new Set(), M = {}, all = { count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {} };
+  const inc = (o, k) => {
+    o[k] = (o[k] || 0) + 1;
+  };
+  let last = "";
+  t.rows.forEach((r) => {
+    if (!r.some((x) => str(x))) return;
+    q.rowsTotal++;
+    const ref = g(r, iRef);
+    if (!ref) {
+      q.noRef++;
+      return;
+    }
+    if (seen.has(ref)) {
+      q.duplicateRef++;
+      return;
+    }
+    seen.add(ref);
+    let dt = cctvDT(g(r, iTs));
+    if (!dt) {
+      const m = /^CCTV-(\d{4})(\d{2})(\d{2})-/i.exec(ref);
+      if (m && +m[2] >= 1 && +m[2] <= 12) {
+        dt = m[1] + "-" + m[2] + "-" + m[3];
+        q.dateFromRef++;
+      }
+    }
+    const st = g(r, iSt) || "\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E2A\u0E16\u0E32\u0E19\u0E30", fv = g(r, iFp) || g(r, iFf), fp = !fv ? "\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E23\u0E30\u0E1A\u0E38" : /^ไม่พบ/.test(fv) ? "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E20\u0E32\u0E1E" : /^พบ/.test(fv) ? "\u0E1E\u0E1A\u0E20\u0E32\u0E1E" : fv, rq = g(r, iReq) || "\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38", ven = g(r, iVen), un = Object.prototype.hasOwnProperty.call(CCTV_UNIT, ven.toLowerCase()) ? CCTV_UNIT[ven.toLowerCase()] : ven;
+    const add = (o) => {
+      o.count++;
+      inc(o.byStatus, st);
+      inc(o.footage, fp);
+      inc(o.byRequester, rq);
+      inc(o.byUnit, un);
+    };
+    add(all);
+    if (!dt) {
+      q.noDate++;
+      return;
+    }
+    const mk = dt.slice(0, 7);
+    add(M[mk] || (M[mk] = { month: mk, count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {} }));
+    if (dt > last) last = dt;
+  });
+  if (!all.count) throw new Err(502, "source-schema");
+  const monthly = Object.keys(M).sort().map((k) => M[k]);
+  ["MLC", "LA", "PMH"].forEach((u) => {
+    if (!all.byUnit[u]) all.byUnit[u] = 0;
+  });
+  return { total: all.count, byStatus: all.byStatus, footage: all.footage, byRequester: all.byRequester, byUnit: all.byUnit, monthly, updated: last, range: { from: monthly.length ? monthly[0].month : "", to: monthly.length ? monthly[monthly.length - 1].month : "" }, quality: q };
 }
 function awAggregate(t) {
   const ix = {};
@@ -711,10 +782,12 @@ function awAggregate(t) {
   if (!monthly.length) throw new Err(502, "source-schema");
   return { monthly, lastDate, firstMonth: monthly[0].month, lastMonth: monthly[monthly.length - 1].month, quality: q };
 }
-var RELAY_VERSION = "r13";
-var RELAY_OK = ["r13"];
+var RELAY_VERSION = "r14";
+var RELAY_OK = ["r13", "r14"];
 var RELAY_COLS = {
   studentMoto: { cols: ["Timestamp", "RefCode", "\u0E27\u0E34\u0E17\u0E22\u0E32\u0E40\u0E02\u0E15", "\u0E04\u0E13\u0E30/\u0E2A\u0E16\u0E32\u0E1A\u0E31\u0E19/\u0E2A\u0E48\u0E27\u0E19\u0E07\u0E32\u0E19", "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32", "\u0E23\u0E30\u0E14\u0E31\u0E1A\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32", "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E22\u0E19\u0E15\u0E4C", "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16"], present: ["\u0E23\u0E161_\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19", "\u0E23\u0E162_\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19", "\u0E23\u0E163_\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19"] },
+  cctv: { cols: ["refCode", "timestamp", "requesterType", "status", "\u0E1E\u0E1A\u0E20\u0E32\u0E1E/\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E20\u0E32\u0E1E", "footageFound", "closedDate", "venue"], present: [] },
+  // รอบ 14.5: ไม่มีชื่อ/บัตร/อีเมล/โทร/รายละเอียด
   ruenthai: { cols: ["Timestamp", "Ref_Code", "Group_Type", "Group_Label", "User_SubType", "Faculty_Dept", "Sub_Unit_Project", "Car_Count", "Car1_Type", "Car2_Type", "LPR_Status"], present: ["Car1_Plate", "Car2_Plate"] }
 };
 var relayMemo = null;
@@ -1187,7 +1260,7 @@ async function login(request, env, deps, net) {
   return json({ ok: true, user: { name: me.name, unit: me.unit, role } }, 200, { "set-cookie": setCookie(tok, hours * 3600) });
 }
 var mapSt = { "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27": "returned", "\u0E0A\u0E48\u0E27\u0E22\u0E2B\u0E32\u0E41\u0E25\u0E49\u0E27\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E1E\u0E1A": "searching", "\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E32\u0E23\u0E31\u0E1A\u0E04\u0E37\u0E19": "unclaimed", "\u0E23\u0E2D\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23": "waiting" };
-var STATS_SCOPES = { all: ["incidents", "lostfound", "lostfoundYear", "gate", "studentMoto", "ruenthai", "anywheel"], core: ["incidents", "lostfound", "lostfoundYear", "gate"], inc: ["incidents"], rest: ["lostfound", "lostfoundYear", "gate"], private: ["studentMoto", "ruenthai"], aw: ["anywheel"] };
+var STATS_SCOPES = { cctv: ["cctv"], all: ["incidents", "lostfound", "lostfoundYear", "gate", "studentMoto", "ruenthai", "anywheel", "cctv"], core: ["incidents", "lostfound", "lostfoundYear", "gate"], inc: ["incidents"], rest: ["lostfound", "lostfoundYear", "gate"], private: ["studentMoto", "ruenthai"], aw: ["anywheel"] };
 var LKG_MAX = 7 * 864e5;
 var lkgCfg = async (env, k, deps) => STATS_SCHEMA + "-" + cacheEpoch + "|" + (await srcKey(env, PART_SRC[k], deps)).mk;
 async function lkgGet(env, k, cfg, now, deps) {
@@ -1212,7 +1285,7 @@ async function lkgPut(env, k, cfg, at, frag, deps) {
 }
 var STATS_TTL = 12e4;
 var STATS_SCHEMA = "s12";
-var PART_SRC = { incidents: "incidents", lostfound: "lostfound", lostfoundYear: "lfYear", gate: "gate", studentMoto: "studentMoto", ruenthai: "ruenthai", anywheel: "anywheel" };
+var PART_SRC = { cctv: "cctv", incidents: "incidents", lostfound: "lostfound", lostfoundYear: "lfYear", gate: "gate", studentMoto: "studentMoto", ruenthai: "ruenthai", anywheel: "anywheel" };
 var cacheEpoch = 0;
 var hashStr = (t) => {
   let h = 5381;
@@ -1309,6 +1382,21 @@ async function liveStats(env, deps, scope) {
   P.studentMoto = async (out) => {
     const t = await table(env, "studentMoto", deps);
     out.studentMoto = studentMotoSummary(t, bkk(t.at));
+    return t.at;
+  };
+  P.cctv = async (out) => {
+    const t = await table(env, "cctv", deps), a = cctvAggregate(t), q = a.quality;
+    out.cctv = {
+      status: "connected",
+      source: "Sheet \u201CCCTV Request System - \u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E21\u0E2B\u0E34\u0E14\u0E25\u201D \u0E41\u0E17\u0E47\u0E1A \u201CCCTV_Requests\u201D (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E1C\u0E48\u0E32\u0E19\u0E15\u0E31\u0E27\u0E01\u0E25\u0E32\u0E07 \xB7 \u0E40\u0E09\u0E1E\u0E32\u0E30\u0E04\u0E2D\u0E25\u0E31\u0E21\u0E19\u0E4C\u0E2A\u0E16\u0E34\u0E15\u0E34)",
+      readAt: bkk(t.at),
+      ...a,
+      definition: "\u0E04\u0E33\u0E02\u0E2D = \u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07 (refCode) \u0E44\u0E21\u0E48\u0E0B\u0E49\u0E33 \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19 = \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2A\u0E23\u0E49\u0E32\u0E07\u0E04\u0E33\u0E02\u0E2D (timestamp \u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22) \xB7 \u0E1C\u0E25\u0E15\u0E23\u0E27\u0E08\u0E20\u0E32\u0E1E\u0E08\u0E32\u0E01\u0E04\u0E2D\u0E25\u0E31\u0E21\u0E19\u0E4C \u201C\u0E1E\u0E1A\u0E20\u0E32\u0E1E/\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E20\u0E32\u0E1E\u201D (\u0E27\u0E48\u0E32\u0E07 = \u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E23\u0E30\u0E1A\u0E38 \u0E44\u0E21\u0E48\u0E16\u0E37\u0E2D\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E1E\u0E1A)",
+      notes: [
+        q.noRef || q.duplicateRef || q.dateFromRef || q.noDate ? "\u0E15\u0E23\u0E27\u0E08\u0E04\u0E38\u0E13\u0E20\u0E32\u0E1E: " + [q.noRef && "\u0E41\u0E16\u0E27\u0E44\u0E21\u0E48\u0E21\u0E35\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07 " + q.noRef + " (\u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A)", q.duplicateRef && "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E0B\u0E49\u0E33 " + q.duplicateRef + " (\u0E19\u0E31\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27)", q.dateFromRef && "\u0E43\u0E0A\u0E49\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E08\u0E32\u0E01\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07 " + q.dateFromRef, q.noDate && "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48 " + q.noDate + " (\u0E19\u0E31\u0E1A\u0E43\u0E19\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21 \u0E44\u0E21\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19)"].filter(Boolean).join(" \xB7 ") : "\u0E15\u0E23\u0E27\u0E08\u0E04\u0E38\u0E13\u0E20\u0E32\u0E1E: " + q.rowsTotal + " \u0E41\u0E16\u0E27 \u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E44\u0E21\u0E48\u0E0B\u0E49\u0E33 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E04\u0E23\u0E1A\u0E17\u0E38\u0E01\u0E41\u0E16\u0E27",
+        (a.byUnit["MLC"] || 0) + (a.byUnit["LA"] || 0) + (a.byUnit["PMH"] || 0) ? "\u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D\u0E02\u0E2D\u0E07\u0E2B\u0E19\u0E48\u0E27\u0E22\u0E07\u0E32\u0E19 MLC / LA / PMH \u0E43\u0E19\u0E41\u0E17\u0E47\u0E1A\u0E19\u0E35\u0E49" : "\u0E04\u0E33\u0E02\u0E2D\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E40\u0E1B\u0E47\u0E19\u0E1E\u0E37\u0E49\u0E19\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07 \xB7 \u0E41\u0E17\u0E47\u0E1A MLC / \u0E2D\u0E32\u0E04\u0E32\u0E23\u0E2A\u0E34\u0E23\u0E34\u0E27\u0E34\u0E17\u0E22\u0E32 / \u0E21\u0E2B\u0E34\u0E14\u0E25\u0E2A\u0E34\u0E17\u0E18\u0E32\u0E04\u0E32\u0E23 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D (\u0E23\u0E38\u0E48\u0E19\u0E41\u0E22\u0E01\u0E2B\u0E19\u0E48\u0E27\u0E22\u0E07\u0E32\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49)"
+      ]
+    };
     return t.at;
   };
   P.ruenthai = async (out) => {
@@ -1849,7 +1937,7 @@ async function relayCheck(env, deps, cfg) {
   } catch (e) {
     out.image = e instanceof Err ? e.code : "relay-error";
   }
-  out.ok = out.ping === "ok" && Object.values(out.tables).every((x) => /^ok:/.test(x)) && (out.image === "ok" || out.image === "skipped");
+  out.ok = out.ping === "ok" && Object.entries(out.tables).every(([k, x]) => /^ok:/.test(x) || RELAY_OPTIONAL.has(k)) && (out.image === "ok" || out.image === "skipped");
   return out;
 }
 async function relayConfirm(request, env, deps) {
@@ -2095,6 +2183,7 @@ export {
   PROMPT_VER,
   RELAY_COLS,
   RELAY_OK,
+  RELAY_OPTIONAL,
   RELAY_VERSION,
   SCHEMA,
   SOURCES,
@@ -2107,6 +2196,8 @@ export {
   _stat,
   awAggregate,
   awNotes,
+  cctvAggregate,
+  cctvDT,
   clientIp,
   src_default as default,
   handle,

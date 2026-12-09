@@ -9,7 +9,8 @@ function load(over = {}) {
   const SHEET = { 'Registrations_Motorcycle': [['Timestamp', 'RefCode', 'วิทยาเขต', 'คณะ/สถาบัน/ส่วนงาน', 'ชื่อ-นามสกุล', 'ประเภทนักศึกษา', 'ระดับการศึกษา', 'ประเภทเครื่องยนต์', 'จำนวนรถ', 'รถ1_ทะเบียน', 'รถ2_ทะเบียน', 'รถ3_ทะเบียน', 'อีเมล'],
     ['6/7/2026', 'MR-1', 'ศาลายา', 'คณะ ก', 'ชื่อสมมติ', '', '', 'สันดาป', '1', 'กข1', '', '', 'x@example.test'], ['', '', '', '', '', '', '', '', '', '', '', '', '']],
     'RuenThai_Survey': [['Timestamp', 'Ref_Code', 'Token_Code', 'Group_Type', 'Group_Label', 'User_SubType', 'Faculty_Dept', 'Sub_Unit_Project', 'Full_Name', 'Car_Count', 'Car1_Type', 'Car1_Plate', 'Car2_Type', 'Car2_Plate', 'LPR_Status'],
-    ['2026-11-02 7:01', 'RT-1', 'TOKEN', 'B', 'กลุ่ม 2', 'จอดประจำ', 'ส่วนงาน', '', 'ชื่อผู้ตอบ', '1', 'รถยนต์', 'ทบ1', '', '', '']] };
+    ['2026-11-02 7:01', 'RT-1', 'TOKEN', 'B', 'กลุ่ม 2', 'จอดประจำ', 'ส่วนงาน', '', 'ชื่อผู้ตอบ', '1', 'รถยนต์', 'ทบ1', '', '', '']],
+    'CCTV_Requests': [['refCode', 'timestamp', 'fname', 'idCard', 'phone', 'requesterType', 'officerNote', 'status', 'พบภาพ/ไม่พบภาพ', 'footageFound', 'closedDate', 'vehiclePlate', 'venue'], ['CCTV-20261124-AAAA', '2026-11-24T05:19:29.943Z', 'ชื่อสมมติ', '1100000000000', '0800000000', 'นักศึกษา', 'บันทึกภายใน', 'ปิดเคส', 'พบ', '', '2026-11-24', 'กข 1234', 'common']] };
   const FOLDERS = { root: { id: '1zLhp_JAQRLyL5hCtZHaxZu-24djV4PeH', parents: [] }, d09: { id: 'D09', parents: ['root'] }, d28: { id: 'D28', parents: ['d09'] }, other: { id: 'OTHERFOLDER', parents: [] } };
   const folder = (k) => ({ getId: () => FOLDERS[k].id, getName: () => k, getParents: () => iter(FOLDERS[k].parents.map(folder)) });
   const iter = (a) => { let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; };
@@ -29,7 +30,7 @@ function load(over = {}) {
         if (D) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ parents: FOLDERS[D].parents.map((k) => FOLDERS[k].id) }) };
         return { getResponseCode: () => 404, getContentText: () => '{}' }; }
       m = /docs\.google\.com\/spreadsheets\/d\/([\w-]+)\/export\?format=csv&gid=(\d+)/.exec(u);
-      if (m) { const tab = { 1304328494: 'Registrations_Motorcycle', 873571277: 'RuenThai_Survey' }[m[2]]; calls.push('csv:' + m[2] + ':' + (o.headers && /^Bearer /.test(o.headers.Authorization))); if (over.csvDenied) return { getResponseCode: () => 200, getHeaders: () => ({ 'Content-Type': 'text/html' }), getContentText: () => '<html>' };
+      if (m) { const tab = { 1304328494: 'Registrations_Motorcycle', 873571277: 'RuenThai_Survey', 15166142: 'CCTV_Requests' }[m[2]]; calls.push('csv:' + m[2] + ':' + (o.headers && /^Bearer /.test(o.headers.Authorization))); if (over.csvDenied) return { getResponseCode: () => 200, getHeaders: () => ({ 'Content-Type': 'text/html' }), getContentText: () => '<html>' };
         return SHEET[tab] ? { getResponseCode: () => 200, getHeaders: () => ({ 'Content-Type': 'text/csv' }), getContentText: () => SHEET[tab].map((r) => r.join(',')).join('\n') } : { getResponseCode: () => 404, getHeaders: () => ({}), getContentText: () => '' }; }
       if (/googleusercontent/.test(u)) return { getResponseCode: () => 200, getHeaders: () => ({ 'Content-Type': 'image/jpeg' }), getBlob: () => blob('image/jpeg') };
       const p = u.replace(/^https:\/\/mu-traffic-hub\.pages\.dev/, ''), body = JSON.parse(o.payload); const h = over.hub || {};
@@ -49,7 +50,10 @@ let G = load({ props: { RELAY_SECRET: SEC } });
 ok('ไม่มีค่าลับ → forbidden', G.post({ action: 'ping' }).code === 'forbidden');
 ok('ค่าลับผิด → forbidden (ไม่มีข้อมูล)', G.post({ action: 'table', source: 'ruenthai', secret: 'e'.repeat(64) }).code === 'forbidden');
 ok('ยังไม่มีค่าลับในสคริปต์ → ทุกคำขอ forbidden', load().post({ action: 'ping', secret: '' }).code === 'forbidden');
-let r = G.post({ action: 'ping', secret: SEC }); ok('ping ตอบรุ่นโค้ด r13', r.ok && r.v === 'r13');
+let r = G.post({ action: 'ping', secret: SEC }); ok('ping ตอบรุ่นโค้ด r14', r.ok && r.v === 'r14');
+r = G.post({ action: 'table', source: 'cctv', secret: SEC, cols: ['refCode', 'timestamp', 'fname', 'idCard', 'phone', 'officerNote', 'vehiclePlate', 'requesterType', 'status', 'พบภาพ/ไม่พบภาพ', 'venue'], present: ['phone'] });
+ok('[r14] CCTV: ส่งเฉพาะคอลัมน์สถิติในรายการอนุญาต — ขอชื่อ/บัตร/โทร/บันทึก/ทะเบียนมาก็ไม่ส่ง (อ่านอย่างเดียวผ่าน CSV export ด้วยสิทธิ์ drive.readonly)',
+  r.ok && JSON.stringify(r.rows[0]) === JSON.stringify(['refCode', 'timestamp', 'requesterType', 'status', 'พบภาพ/ไม่พบภาพ', 'venue']) && r.rows[1][0] === 'CCTV-20261124-AAAA' && !/ชื่อสมมติ|1100000000000|0800000000|บันทึกภายใน|กข 1234/.test(JSON.stringify(r)) && G.calls.some((c) => c === 'csv:15166142:true'), JSON.stringify(r).slice(0, 300));
 r = G.post({ action: 'table', source: 'staff', secret: SEC }); ok('ตารางนอกรายการ → unknown-source', r.code === 'unknown-source');
 r = G.post({ action: 'table', source: 'studentMoto', secret: SEC, cols: ['RefCode', 'ชื่อ-นามสกุล', 'อีเมล', 'จำนวนรถ'], present: ['รถ1_ทะเบียน', 'อีเมล'] });
 ok('ขอคอลัมน์นอกรายการ (ชื่อ/อีเมล) → ถูกตัดออก · ทะเบียนส่งเป็น 1/ว่าง · ข้ามแถวว่าง', r.ok && JSON.stringify(r.rows[0]) === JSON.stringify(['RefCode', 'จำนวนรถ', 'รถ1_ทะเบียน']) && JSON.stringify(r.rows[1]) === JSON.stringify(['MR-1', '1', '1']) && r.rows.length === 2 && !/ชื่อสมมติ|example\.test|กข1/.test(JSON.stringify(r)), JSON.stringify(r));
@@ -104,6 +108,6 @@ ok('[r12] ผลตรวจโฟลเดอร์ที่จำไว้ไ�
   G2.ctx.RELAY_IMAGE_ROOTS = G2.ctx.RELAY_IMAGE_ROOTS.slice(0, 1); img(G2); const m1 = G2.metaCalls.length; G2.ctx.RELAY_VERSION = 'r99'; img(G2);
   ok('[r13·F] Deploy รุ่นใหม่ (RELAY_VERSION เปลี่ยน) → ไม่ใช้ผลตรวจโฟลเดอร์ที่จำจากรุ่นก่อน (ไล่โฟลเดอร์ใหม่)', G2.metaCalls.length > m1 + 1, (G2.metaCalls.length - m1) + '');
   const src = fs.readFileSync(path.join(ROOT, 'apps-script/HubRelay.gs'), 'utf8');
-  ok('[r13] ping ตอบรุ่น r13 ตรงกับบริการ', /var RELAY_VERSION = 'r13'/.test(src) && /RELAY_VERSION = 'r13', RELAY_OK = \['r13'\]/.test(fs.readFileSync(path.join(ROOT, 'worker/src/index.js'), 'utf8')));
+  ok('[r14] ping ตอบรุ่น r14 ตรงกับบริการ (บริการรับทั้ง r13 เดิมและ r14)', /var RELAY_VERSION = 'r14'/.test(src) && /RELAY_VERSION = 'r14', RELAY_OK = \['r13', 'r14'\]/.test(fs.readFileSync(path.join(ROOT, 'worker/src/index.js'), 'utf8')));
 }
 console.log('รวม ' + n + ' ข้อ · ไม่ผ่าน ' + fails + ' (ตรรกะสคริปต์กับบริการ Google จำลอง)'); process.exit(fails ? 1 : 0);
