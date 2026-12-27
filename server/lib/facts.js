@@ -1,6 +1,9 @@
 // server/lib/facts.js — สร้าง “ข้อเท็จจริง” สำหรับผู้ช่วย AI จากสถิติรวมเท่านั้น (data/stats.json, data/extra.json + ตัวเลขสดรวมจากบริการ)
 // ตัวเลขทุกตัว รวมทั้งผลต่าง ร้อยละการเปลี่ยนแปลง และผลรวมรายปี คำนวณที่นี่แบบตายตัว (โมเดลไม่ต้องบวก/ลบ/เฉลี่ยเอง) แต่ละบรรทัดระบุช่วงเวลาและวันที่ของข้อมูล
 // ไม่มีข้อมูลรายบุคคล: ไม่ใช้ตำแหน่งรายจุด รายชื่อ เวร รายการ Lost & Found รายชิ้น บันทึกวิทยุ หรือข้อความสรุปรายเหตุการณ์
+// กติกาการเทียบช่วงก่อน ค่าเฉลี่ย และข้อความสรุป ใช้ assets/metrics.js ชุดเดียวกับหน้าหลักและหน้ารายละเอียด (กติกาปัจจุบันรอบ 15.4)
+import '../../assets/metrics.js';
+const MX = globalThis.HUB_METRICS;
 const TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 const THF = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
 const n = (x) => Number(x || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -10,12 +13,6 @@ const sum = (rows, f) => rows.reduce((a, r) => a + (f(r) || 0), 0);
 const isMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s || '')), isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 const prevMonth = (m) => { const y = +m.slice(0, 4), k = +m.slice(5, 7); return k === 1 ? (y - 1) + '-12' : y + '-' + String(k - 1).padStart(2, '0'); };
 const addDay = (d, k) => new Date(Date.parse(d + 'T00:00:00Z') + k * 864e5).toISOString().slice(0, 10);
-// ผลต่างที่คำนวณไว้ให้ (โมเดลห้ามคิดเอง): “เพิ่มขึ้น 3 (+25%)” · ตัวหารเป็น 0 → ไม่มีร้อยละ
-export function delta(cur, prev) {
-  const d = cur - prev; if (!d) return 'เท่าเดิม';
-  const p = prev ? ' (' + (d > 0 ? '+' : '−') + n(Math.round(Math.abs(d) * 1000 / prev) / 10) + '%)' : ' (เดือนก่อนเป็น 0 จึงไม่มีร้อยละ)';
-  return (d > 0 ? 'เพิ่มขึ้น ' : 'ลดลง ') + n(Math.abs(d)) + p;
-}
 // หัวข้อ → คำที่บ่งบอกในคำถาม (ใช้เลือกส่งเฉพาะข้อมูลที่เกี่ยวข้อง และอ้างที่มาเฉพาะเรื่องนั้น)
 const TOPICS = {
   incidents: /อุบัติ|เหตุ|บาดเจ็บ|ผู้ป่วย|ป่วย|ชน|ล้ม|รถพยาบาล|incident|accident/i,
@@ -65,26 +62,73 @@ export function applyLive(stats, extra, live) {
   return L;
 }
 const WHY = { 'relay-unknown-source': 'ตัวกลางอ่านไฟล์ของเจ้าของยังเป็นรุ่นเดิม (ต้องอัปเดตเป็น r14 จึงอ่านข้อมูลนี้ได้)', 'relay-not-configured': 'ยังไม่ได้ติดตั้งตัวกลางอ่านไฟล์ของเจ้าของ', 'relay-login-required': 'ตัวกลางยังไม่ได้ Deploy แบบเปิดให้บริการเรียกได้', 'relay-forbidden': 'ค่าลับของตัวกลางไม่ตรง', 'relay-timeout': 'ตัวกลางตอบช้าเกินกำหนด', 'relay-source-forbidden': 'บัญชีที่ติดตั้งตัวกลางเปิด Sheet นี้ไม่ได้',
-  'source-unreachable': 'ติดต่อแหล่งข้อมูลไม่ได้', 'source-error': 'แหล่งข้อมูลตอบผิดรูปแบบ', 'source-schema': 'หัวคอลัมน์ต้นทางเปลี่ยน', 'source-not-configured': 'ยังไม่ได้ตั้งค่าแหล่งข้อมูล' };
+  'source-unreachable': 'ติดต่อแหล่งข้อมูลไม่ได้', 'source-error': 'แหล่งข้อมูลตอบผิดรูปแบบ', 'source-schema': 'หัวคอลัมน์ต้นทางเปลี่ยน', 'source-empty': 'แท็บรายปีของต้นทางว่าง', 'source-not-configured': 'ยังไม่ได้ตั้งค่าแหล่งข้อมูล' };
 const why = (c) => WHY[c] || ('อ่านไม่สำเร็จ (' + c + ')');
 const topObj = (o, k, u) => Object.keys(o || {}).sort((a, b) => o[b] - o[a]).slice(0, k || 8).map((x) => x + ' ' + n(o[x]) + (u ? ' ' + u : '')).join(', ');
 
+// รอบ 15.2: ตัวเทียบช่วงก่อนของแต่ละเรื่อง — คืนผลจากกติกาเดียวกับหน้าเว็บ (โมเดลห้ามคิดเอง) · R = { from, to, n }
+const isAcc = (t) => /อุบัติเหตุ/.test(t), dayRows = (rows, a, b, f) => sum(rows, (r) => (r.date >= a && r.date <= b ? f(r) : 0));
+export function comparers(stats, extra, liveInfo, today) {
+  const M = (stats && stats.modules) || {}, X = extra || {}, T = (liveInfo && liveInfo.topics) || {}, inc = M.incidents, incD = X.incidentsDaily, lf = M.lostfound, lfd = X.lostfoundDaily, g = M.gate, c = M.cctv, day = (s) => String(s || '').slice(0, 10);
+  const cnt = (R, o) => MX.countPeriod({ from: R.from, to: R.to, n: R.n, ...o });
+  return {
+    inc: (R, all) => (!inc || !inc.monthly || !incD || incD.complete !== true ? null : cnt(R, { readDay: day(T.incidents || incD.checkedAt), first: inc.monthly[0].month, count: (a, b) => dayRows(incD.rows, a, b, (r) => (all || isAcc(r.type) ? r.count : 0)) })),
+    lost: (R) => (!lf || !lf.monthly || !lf.monthly.length ? null : MX.lostPeriod({ from: R.from, to: R.to, n: R.n, year: lf, readDay: day(T.lostfound || lf.updated), day: lfd, dayRead: day(lfd && lfd.checkedAt) })),
+    cctv: (R) => (!c || !c.monthly || !c.monthly.length ? null : MX.cctvPeriod({ from: R.from, to: R.to, n: R.n, cctv: c, readDay: day(T.cctv || c.readAt || c.checkedAt || c.updated) })),
+    gate: (R, kind, only) => (g && g.daily && g.daily.length ? MX.gatePeriod({ gate: g, kind, from: R.from, to: R.to, n: R.n, today, only }) : null)
+  };
+}
+// รอบ 15.4: ยอดรถเข้า/หมวกของแถวรายวันชุดหนึ่ง — แต่ละเรื่องนับเฉพาะวันที่มีค่าของเรื่องนั้น · ช่องว่างทั้งวัน = “ไม่มีข้อมูล” ไม่ใช่ 0 (MX.gateVal ตัวเดียวกับการ์ด กราฟ และตาราง)
+const qty = (S, u) => (S.days ? n(S.total) + ' ' + u : 'ไม่มีข้อมูล'), avgQ = (S, u) => (S.days ? MX.avgTxt(S.avg) + ' ' + u + '/วัน' : 'ไม่มีข้อมูล');
+const carQ = (rows, sep) => qty(MX.gateSum(rows, 'cars'), 'คัน') + ' (รถยนต์ ' + qty(MX.gateSum(rows, 'c'), 'คัน') + sep + 'จักรยานยนต์ ' + qty(MX.gateSum(rows, 'm'), 'คัน') + ')';
+// รอบ 15.3: ยอดของวันเดียวพร้อมตัวอ้างอิงแบบเดียวกับการ์ด “วันนี้” (เมื่อวาน · 7 วันก่อนหน้า) — ผลที่อ่านยังไม่ถึงวันนั้น = ยืนยันไม่ได้ ไม่ตอบ 0
+// รอบ 15.4: ใช้กับวันหรือช่วงวันใดก็ได้ (a–b) เพื่อให้คำตอบตรงกับหน้าที่เปิดจากกราฟ/ลิงก์ของวันนั้น
+const dayLine = (cnt, a, b, unit, today) => n(cnt(a, b)) + ' ' + unit + (a !== b ? '' : ' (' + (a === today ? 'เมื่อวาน ' : 'วันก่อนหน้า ') + n(cnt(addDay(a, -1), addDay(a, -1))) + ' · 7 วันก่อนหน้ารวม ' + n(cnt(addDay(a, -7), addDay(a, -1))) + ')');
+export function dayLines(stats, extra, liveInfo, today, a, b) {
+  const M = (stats && stats.modules) || {}, X = extra || {}, T = (liveInfo && liveInfo.topics) || {}, inc = X.incidentsDaily, lf = M.lostfound, lfd = X.lostfoundDaily, g = M.gate, c = M.cctv, day = (s) => String(s || '').slice(0, 10), o = {}, now = a === b && a === today, what = now ? 'วันนี้' : 'ช่วงนี้';
+  const no = (at) => 'ยังยืนยันตัวเลขของ' + what + 'ไม่ได้' + (at ? ' — ผลที่มีอ่านเมื่อ ' + dTh(at) : ''), line = (cnt, unit) => dayLine(cnt, a, b, unit, today);
+  if (inc && inc.rows) { const cnt = (all) => (x, y) => dayRows(inc.rows, x, y, (r) => (all || isAcc(r.type) ? r.count : 0)), rd = T.incidents || inc.checkedAt; o.incidents = inc.complete === true && day(rd) >= b ? 'อุบัติเหตุ ' + line(cnt(false), 'ครั้ง') + ' · เหตุการณ์ทุกประเภท ' + line(cnt(true), 'เหตุการณ์') : no(rd); }
+  if (lf && lf.daily) { const rd = T.lostfound || lf.updated; o.lostfound = day(rd) >= b ? 'แจ้งของหาย ' + line((x, y) => dayRows(lf.daily, x, y, (r) => r.lost), 'รายการ') + ' · เก็บของได้ ' + n(dayRows(lf.daily, a, b, (r) => r.found)) + ' รายการ' : no(rd); }
+  else if (lfd && lfd.rows) o.lostfound = lfd.complete === true && day(lfd.checkedAt) >= b ? 'แจ้งของหาย ' + line((x, y) => dayRows(lfd.rows, x, y, (r) => r.lost), 'รายการ') + ' · เก็บของได้ ' + n(dayRows(lfd.rows, a, b, (r) => r.found)) + ' รายการ' : no(lfd.checkedAt);
+  if (g && g.daily && g.daily.length) {
+    const D = MX.inDays(g.daily, a, b), L = g.daily[g.daily.length - 1], one = (R) => 'รถเข้า ' + carQ(R, ' ') + ' ผู้ไม่สวมหมวก ' + qty(MX.gateSum(R, 'helmet'), 'ราย');
+    const sc = MX.scopeTxt(D, g.gates, MX.inDays(g.daily, a.slice(0, 7) + '-01', lastDay(b.slice(0, 7)))), dup = MX.pending(g, a, b).dup.map((x) => x.date);      // ประตูที่ใช้งานดูจากเดือนเดียวกัน
+    o.gate = D.length ? one(D) + (a === b ? '' : ' จาก ' + n(D.length) + ' วันที่มีแถวข้อมูล') + (sc ? ' · ' + sc : '') + (dup.length ? ' · วันที่มีมากกว่า 1 แถว ใช้แถวหลังสุด: ' + MX.dayList(dup, 3) : '')
+      : (now ? 'ยังไม่มีข้อมูลของวันนี้' : 'ไม่มีข้อมูลของ' + (a === b ? 'วันนั้น' : 'ช่วงนั้น') + ' (ไม่มีแถวในต้นทาง ไม่ใช่ 0)') + ' — วันล่าสุดที่มีข้อมูลคือ ' + dTh(L.date) + ': ' + one([L]);
+  }
+  if (c && c.monthly) { const rd = T.cctv || c.readAt || c.checkedAt || c.updated; o.cctv = !c.daily ? 'ไม่มียอดรายวัน ผลที่มีเป็นยอดรายเดือน' : day(rd) >= b ? line((x, y) => dayRows(c.daily, x, y, (r) => r.count), 'คำขอ') : no(rd); }
+  return o;
+}
+export const todayLines = (stats, extra, liveInfo, today) => dayLines(stats, extra, liveInfo, today, today, today);
+const GATE_SRC = 'จำนวนตามที่เจ้าหน้าที่บันทึกผ่านแบบฟอร์ม (เฉพาะรถเข้า ไม่มีข้อมูลรถออก) ไม่ใช่ผลจากกล้องโดยตรง · ผู้ไม่สวมหมวกนับเป็นราย รถนับเป็นคัน จึงไม่มีร้อยละการไม่สวมหมวก';
+const gateTxt = (rows, gates) => (MX.gateBy(rows, gates) || []).map((x) => 'ประตู ' + x.gate + ': รถเข้ารวม ' + carQ(MX.gateOnly(rows, gates, x.gate), ' ') + ' ไม่สวมหมวก ' + qty(x.h, 'ราย') + ((z) => (z.length ? ' (บันทึกเป็น 0: ' + z.join(', ') + ')' : ''))([['รถยนต์', x.c], ['จักรยานยนต์', x.m]].filter((q) => q[1].zero).map((q) => q[0] + ' ' + q[1].zero + ' ใน ' + q[1].days + ' วัน'))).join(' · ');
+
+// รอบ 15.4: หน้าเว็บเปิดอยู่ที่วันเดียวหรือช่วงที่ไม่เต็มเดือน (ลิงก์จากกราฟ/การ์ด) → ช่วงวันนั้น · รับเฉพาะรูปแบบวันที่ที่ถูกต้องและไม่เกินวันนี้ · “วันนี้” ใช้เส้นทางเดิม
+function dayRange(ctx, today) {
+  const a = ctx && ctx.dayFrom, b = ctx && ctx.dayTo; if (!isDay(a) || !isDay(b) || a > b || b > today || (a === b && a === today)) return null;
+  return { from: a, to: b, label: MX.rangeTh(a, b) };
+}
 export function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
   const M = (stats && stats.modules) || {}, X = extra || {}, L = [], src = {};
   const today = new Date((nowMs || Date.now()) + 7 * 3600000).toISOString().slice(0, 10), curM = today.slice(0, 7);   // วันนี้ตามเวลาไทย คิดฝั่งบริการ ไม่เชื่อค่าที่หน้าเว็บส่งมา
-  const from = ctx && isMonth(ctx.from) ? ctx.from : null, to = ctx && isMonth(ctx.to) ? ctx.to : null;
+  const DR = dayRange(ctx, today), from = !DR && ctx && isMonth(ctx.from) ? ctx.from : null, to = !DR && ctx && isMonth(ctx.to) ? ctx.to : null;      // DR = ผู้ใช้เปิดหน้าของวัน/ช่วงวันที่ระบุ (ไม่ใช่ทั้งเดือน)
   const inR = (m) => from && to && m >= from && m <= to, rLabel = from && to ? (from === to ? mTh(from) : mTh(from) + ' – ' + mTh(to)) : '';
   // เลือกหัวข้อ: ไม่ส่ง question (การทดสอบ/เรียกแบบเดิม) = ทุกหัวข้อ · มีคำถามแต่ไม่พบหัวข้อ = หัวข้อหลัก 3 เรื่อง
   const picked = question == null ? Object.keys(TOPICS) : topicsOf(question), use = new Set(picked.length ? picked : CORE);
   const LI = liveInfo || { topics: {}, errors: {} }, asOfSeen = [];
   const add = (topic, period, text, asOf) => { if (asOf && asOfSeen.indexOf(asOf) < 0) asOfSeen.push(asOf); L.push('[' + topic + ' | ' + period + (asOf ? ' | ข้อมูล ณ ' + asOf : '') + '] ' + text); };
   const part = (m) => m === curM ? ' (เดือนปัจจุบัน ยังไม่ครบเดือน)' : '';
+  // ช่วงของแต่ละเดือนเหมือนปุ่ม เดือนนี้/เดือนก่อน บนหน้าหลัก: เดือนปัจจุบันถึงวันนี้ (เทียบเฉพาะวันที่จบแล้วกับวันที่เดียวกันของเดือนก่อน) · เดือนที่จบแล้วเทียบเต็มเดือน
+  const CMP = comparers(stats, extra, LI, today), RM = (m) => ({ from: m + '-01', to: m === curM ? today : lastDay(m), n: 1 }), say = (name, c, unit) => (!c || (c.state === 'none' && (c.code === 'nodata' || c.code === 'notyet')) ? '' : ' · ' + MX.cmpSentence(name, c, unit)), TL = todayLines(stats, extra, LI, today), DL = DR ? dayLines(stats, extra, LI, today, DR.from, DR.to) : {}, viewing = (topic, k, asOf) => { if (DL[k]) add(topic, 'ช่วงที่กำลังดู ' + DR.label, DL[k], asOf); },
+    wantCmp = (m) => m >= prevMonth(curM) || inR(m) || [TH, THF].some((L) => String(question || '').includes(L[+m.slice(5, 7) - 1]));      // ใส่ผลเทียบเฉพาะเดือนนี้ เดือนก่อน ช่วงที่กำลังดู และเดือนที่ถามถึง (คุมความยาวข้อเท็จจริง)
+  const span = from && to ? (+to.slice(0, 4) * 12 + +to.slice(5, 7)) - (+from.slice(0, 4) * 12 + +from.slice(5, 7)) + 1 : 0, RV = span > 1 ? { from: from + '-01', to: to >= curM ? today : lastDay(to), n: ctx.period === 'year' ? 12 : span } : null;      // ช่วงหลายเดือนที่ผู้ใช้กำลังดู (ปีนี้ = เทียบปีก่อน)
   L.push('วันนี้ (เวลาไทย) คือ ' + dTh(today) + ' · เดือนนี้ = ' + THF[+curM.slice(5, 7) - 1] + ' ' + (+curM.slice(0, 4) + 543) + ' · เดือนก่อน = ' + mTh(prevMonth(curM)) + ' · ปีนี้ = ปีปฏิทิน พ.ศ. ' + (+today.slice(0, 4) + 543)
-    + (ctx && ctx.period === 'today' ? ' · ผู้ใช้กำลังดู “ข้อมูลวันนี้” บนหน้าเว็บ (ถ้าคำถามไม่ระบุช่วง ให้ตอบของวันนี้ และบอกว่าเป็นของวันนี้)' : rLabel ? ' · ช่วงที่ผู้ใช้กำลังดูบนหน้าเว็บ: ' + rLabel + ' (ถ้าคำถามไม่ระบุช่วง ให้ตอบของช่วงนี้ และบอกช่วงนี้ในคำตอบ)' : ''));
+    + (ctx && ctx.period === 'today' ? ' · ผู้ใช้กำลังดู “ข้อมูลวันนี้” บนหน้าเว็บ (ถ้าคำถามไม่ระบุช่วง ให้ตอบของวันนี้ และบอกว่าเป็นของวันนี้)' : rLabel || DR ? ' · ช่วงที่ผู้ใช้กำลังดูบนหน้าเว็บ: ' + (DR ? DR.label : rLabel) + ' (ถ้าคำถามไม่ระบุช่วง ให้ตอบของช่วงนี้ และบอกช่วงนี้ในคำตอบ)' : ''));
+  L.push('ตัวเลขทุกตัวเป็นยอดตามข้อมูลที่บันทึก · ผลเทียบใช้เฉพาะวันที่จบแล้ว จำนวนวันเท่ากันทั้งสองช่วง (วันที่อยู่ในวงเล็บ) จึงเป็นคนละช่วงกับยอดของเดือน');
   L.push('ปีการศึกษาไม่ใช่ปีปฏิทิน: ระบบมีผลรวมรายเดือนและรายปีปฏิทินเท่านั้น ไม่มีผลรวมตามปีการศึกษาที่ยืนยันแล้ว (ยกเว้นหัวข้อที่ระบุว่า “ปีการศึกษา” ไว้ชัดเจน)');
 
-  const errK = Object.keys(LI.errors || {}).filter((k) => ({ incidents: 1, lostfound: 1, lostfoundYear: 1, gate: 1 })[k] && use.has(k === 'lostfoundYear' ? 'lostfound' : k));
-  if (errK.length) L.push('หมายเหตุแหล่งข้อมูล: รอบนี้อ่านสดไม่สำเร็จสำหรับ ' + errK.map((k) => ({ incidents: 'เหตุการณ์', lostfound: 'Lost & Found รายวัน', lostfoundYear: 'Lost & Found รายปี', gate: 'รถเข้า/หมวกนิรภัย' })[k] + ' (' + why(LI.errors[k]) + ')' + (LI.stale && LI.stale[k] ? ' — ใช้ผลที่อ่านสำเร็จล่าสุดเมื่อ ' + dTh(LI.stale[k].at) : ' — ใช้ไฟล์สรุป')).join(', ') + ' — ตัวเลขหัวข้อนั้นเป็นผลที่อ่านสำเร็จล่าสุดหรือไฟล์สรุปตามวันที่ที่ระบุ ไม่ใช่ข้อมูลสดของรอบนี้ ต้องบอกผู้ใช้ตามนั้น');
+  const errK = Object.keys(LI.errors || {}).filter((k) => ({ incidents: 1, lostfound: 1, lostfoundYear: 1, gate: 1, cctv: 1 })[k] && use.has(k === 'lostfoundYear' ? 'lostfound' : k));
+  if (errK.length) L.push('หมายเหตุแหล่งข้อมูล: รอบนี้อ่านต้นทางไม่สำเร็จสำหรับ ' + errK.map((k) => ({ incidents: 'เหตุการณ์', lostfound: 'Lost & Found รายวัน', lostfoundYear: 'Lost & Found รายปี', gate: 'รถเข้า/หมวกนิรภัย', cctv: 'คำขอดูกล้อง CCTV' })[k] + ' (' + why(LI.errors[k]) + ')' + (LI.stale && LI.stale[k] ? ' — ใช้ผลที่อ่านสำเร็จล่าสุดเมื่อ ' + dTh(LI.stale[k].at) : ' — ใช้ไฟล์สรุป')).join(', ') + ' — ตัวเลขหัวข้อนั้นเป็นผลที่อ่านสำเร็จล่าสุดหรือไฟล์สรุปตามวันที่ที่ระบุ ไม่ใช่ผลอ่านของรอบนี้ ต้องบอกผู้ใช้ตามนั้น');
   const inc = M.incidents, incD = X.incidentsDaily;
   if (inc && inc.monthly && use.has('incidents')) {
     const incRead = LI.topics && LI.topics.incidents ? LI.topics.incidents : incD && incD.complete === true ? incD.checkedAt : '', asOf = dTh(incRead || inc.updated); src.incidents = 'รายงานเหตุการณ์ (ฐานข้อมูลงานจราจร)';
@@ -92,45 +136,58 @@ export function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     const acc = (t) => sum(Object.keys(t).filter((k) => /อุบัติเหตุ/.test(k)), (k) => t[k]);
     const line = (rows) => { const t = totals(rows); return 'รวม ' + n(sum(Object.keys(t), (k) => t[k])) + ' เหตุการณ์ (เฉพาะประเภทอุบัติเหตุ ' + n(acc(t)) + ') — ' + Object.keys(t).map((k) => k + ' ' + n(t[k])).join(', '); };
     const injured = (test) => (incD ? sum(incD.rows.filter(test), (r) => r.injured) : null);
-    const byM = {}; inc.monthly.forEach((r) => { byM[r.month] = r; });
-    inc.monthly.forEach((r) => {
-      const inj = injured((x) => x.date.slice(0, 7) === r.month), p = byM[prevMonth(r.month)], tC = totals([r]), all = sum(Object.keys(tC), (k) => tC[k]);
-      let cmp = '';
-      if (p) { const tP = totals([p]); cmp = ' · เทียบ ' + mTh(p.month) + ': ทั้งหมด ' + delta(all, sum(Object.keys(tP), (k) => tP[k])) + ', อุบัติเหตุ ' + delta(acc(tC), acc(tP)); }
-      add('เหตุการณ์และอุบัติเหตุ', mTh(r.month) + part(r.month), line([r]) + (inj == null ? '' : ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(inj) + ' คน') + cmp, asOf);
-    });
+    inc.monthly.forEach((r) => { const inj = injured((x) => x.date.slice(0, 7) === r.month), R = RM(r.month);
+      add('เหตุการณ์และอุบัติเหตุ', mTh(r.month) + part(r.month), line([r]) + (inj == null ? '' : ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(inj) + ' คน') + (wantCmp(r.month) ? say('อุบัติเหตุ', CMP.inc(R), 'ครั้ง') + say('เหตุการณ์ทุกประเภท', CMP.inc(R, true), 'เหตุการณ์') : ''), asOf); });
     const years = [...new Set(inc.monthly.map((r) => r.month.slice(0, 4)))];
     years.forEach((y) => { const rr = inc.monthly.filter((r) => r.month.slice(0, 4) === y); add('เหตุการณ์และอุบัติเหตุ', 'ปีปฏิทิน พ.ศ. ' + (+y + 543) + ' เท่าที่มีข้อมูล (' + mTh(rr[0].month) + ' – ' + mTh(rr[rr.length - 1].month) + ')', line(rr) + ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(injured((x) => x.date.slice(0, 4) === y)) + ' คน', asOf); });
     add('เหตุการณ์และอุบัติเหตุ', 'ทั้งหมดที่มีข้อมูล (' + mTh(inc.monthly[0].month) + ' – ' + mTh(inc.monthly[inc.monthly.length - 1].month) + ')', line(inc.monthly) + ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(inc.injuredTotal) + ' คน · ไม่มีข้อมูลก่อน ' + mTh(inc.monthly[0].month) + ' จึงเทียบกับปีก่อนไม่ได้', asOf);
-    if (rLabel) { const rr = inc.monthly.filter((r) => inR(r.month)); if (rr.length) add('เหตุการณ์และอุบัติเหตุ', 'ช่วงที่กำลังดู ' + rLabel, line(rr) + ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(injured((x) => inR(x.date.slice(0, 7)))) + ' คน', asOf); }
+    viewing('เหตุการณ์และอุบัติเหตุ', 'incidents', asOf);
+    if (rLabel) { const rr = inc.monthly.filter((r) => inR(r.month)); if (rr.length) add('เหตุการณ์และอุบัติเหตุ', 'ช่วงที่กำลังดู ' + rLabel, line(rr) + ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(injured((x) => inR(x.date.slice(0, 7)))) + ' คน' + (RV ? say('อุบัติเหตุ', CMP.inc(RV), 'ครั้ง') : ''), asOf); }
     if (incD && incD.complete === true && incD.checkedAt.slice(0, 10) === today) {
-      const d = incD.rows.filter((r) => r.date === today), y = incD.rows.filter((r) => r.date === addDay(today, -1)), byT = {}; d.forEach((r) => { byT[r.type] = (byT[r.type] || 0) + r.count; });
-      add('เหตุการณ์และอุบัติเหตุ', 'วันนี้ ' + dTh(today), 'บันทึกแล้ว ' + n(sum(d, (r) => r.count)) + ' เหตุการณ์' + (Object.keys(byT).length ? ' (' + Object.keys(byT).map((k) => k + ' ' + n(byT[k])).join(', ') + ')' : '') + ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(sum(d, (r) => r.injured)) + ' คน · เมื่อวาน ' + n(sum(y, (r) => r.count)) + ' เหตุการณ์ (รายการอาจบันทึกย้อนหลัง)', dTh(incRead || incD.checkedAt));
+      const d = incD.rows.filter((r) => r.date === today), byT = {}; d.forEach((r) => { byT[r.type] = (byT[r.type] || 0) + r.count; });
+      add('เหตุการณ์และอุบัติเหตุ', 'วันนี้ ' + dTh(today), TL.incidents + (Object.keys(byT).length ? ' · แยกประเภท: ' + Object.keys(byT).map((k) => k + ' ' + n(byT[k])).join(', ') : '') + ' · ผู้บาดเจ็บ/ผู้ป่วย ' + n(sum(d, (r) => r.injured)) + ' คน (รายการอาจบันทึกย้อนหลัง)', dTh(incRead || incD.checkedAt));
     } else add('เหตุการณ์และอุบัติเหตุ', 'วันนี้ ' + dTh(today), 'ยังไม่มีข้อมูลยืนยันของวันนี้ — รายการล่าสุดในระบบคือวันที่ ' + (incD ? dTh(incD.lastEntry) : 'ไม่ทราบ'), asOf);
   }
   const lf = M.lostfound, lfs = X.lostfoundStatus;
   if (lf && lf.monthly && use.has('lostfound')) {
-    src.lostfound = 'Lost & Found (Sheet แจ้งของหาย)'; const asOf = dTh(lf.updated), st = {}, byM = {}; ((lfs && lfs.monthly) || []).forEach((r) => { st[r.month] = r; }); lf.monthly.forEach((r) => { byM[r.month] = r; });
-    const tot = (r) => sum(Object.keys(r.byType), (k) => r.byType[k]);
-    lf.monthly.forEach((r) => { const p = byM[prevMonth(r.month)];
-      add('Lost & Found', mTh(r.month) + part(r.month), 'แจ้งของหาย ' + n(r.byType['สิ่งของสูญหาย']) + ' รายการ, เก็บของได้ ' + n(r.byType['พบสิ่งของ']) + ' รายการ, แบบฟอร์มรับของคืน ' + n(r.byType['รับของคืน']) + ' ฉบับ' + (st[r.month] ? ', สถานะ “รับของคืนแล้ว” ' + n(st[r.month].returned) + ' รายการ' : '')
-        + (p ? ' · เทียบ ' + mTh(p.month) + ': แจ้งของหาย ' + delta(r.byType['สิ่งของสูญหาย'] || 0, p.byType['สิ่งของสูญหาย'] || 0) + ', รวมทุกประเภท ' + delta(tot(r), tot(p)) : ''), asOf); });
-    add('Lost & Found', 'ทั้งปีที่มีข้อมูล', 'รวม ' + n(lf.total) + ' รายการ — แจ้งของหาย ' + n(lf.byType['สิ่งของสูญหาย']) + ', เก็บของได้ ' + n(lf.byType['พบสิ่งของ']) + ', แบบฟอร์มรับของคืน ' + n(lf.byType['รับของคืน']) + ' ฉบับ · สถานะ “รับของคืนแล้ว” ' + n(lf.returned) + ' รายการ (แบบฟอร์มรับของคืนกับสถานะรับคืนแล้วเป็นคนละตัวเลข)', asOf);
+    src.lostfound = 'Lost & Found (Sheet แจ้งของหาย)'; const asOf = dTh(lf.updated), st = {}; ((lfs && lfs.monthly) || []).forEach((r) => { st[r.month] = r; });
+    const lfLine = (rr) => 'แจ้งของหาย ' + n(sum(rr, (r) => r.byType['สิ่งของสูญหาย'])) + ' รายการ, เก็บของได้ ' + n(sum(rr, (r) => r.byType['พบสิ่งของ'])) + ' รายการ, แบบฟอร์มรับของคืน ' + n(sum(rr, (r) => r.byType['รับของคืน'])) + ' ฉบับ';
+    lf.monthly.forEach((r) => add('Lost & Found', mTh(r.month) + part(r.month), lfLine([r]) + (st[r.month] ? ', สถานะ “รับของคืนแล้ว” ' + n(st[r.month].returned) + ' รายการ' : '') + (wantCmp(r.month) ? say('แจ้งของหาย', CMP.lost(RM(r.month)), 'รายการ') : ''), asOf));
+    if (RV) { const rr = lf.monthly.filter((r) => inR(r.month)); if (rr.length) add('Lost & Found', 'ช่วงที่กำลังดู ' + rLabel, lfLine(rr) + say('แจ้งของหาย', CMP.lost(RV), 'รายการ'), asOf); }
+    if (TL.lostfound) add('Lost & Found', 'วันนี้ ' + dTh(today), TL.lostfound, asOf); viewing('Lost & Found', 'lostfound', asOf);
+    const lfy = [...new Set(lf.monthly.map((r) => r.month.slice(0, 4)))];      // รอบ 15.2: ข้ามปีแล้วมีมากกว่าหนึ่งปี → สรุปแยกปี และบอกที่มาของปีที่ยังไม่มีแท็บรายปี
+    if (lfy.length > 1) lfy.forEach((y) => { const be = String(+y + 543), yy = (lf.years || []).filter((x) => x.year === be)[0]; add('Lost & Found', 'ปีปฏิทิน พ.ศ. ' + be + ' เท่าที่มีข้อมูล', lfLine(lf.monthly.filter((r) => r.month.slice(0, 4) === y)) + (yy && yy.source !== 'tab' ? ' — ปีนี้' + (yy.tab === 'empty' ? 'แท็บรายปียังว่าง' : 'ยังไม่ได้เชื่อมแท็บรายปี') + ' จึงนับจาก LF_New ไม่รวมรายการจากแบบฟอร์มเดิม' : yy && yy.added ? ' — แท็บรายปียังไม่มี ' + n(yy.added) + ' รายการที่อยู่ใน LF_New นับรวมให้แล้ว ไม่นับซ้ำ' : ''), asOf); });
+    add('Lost & Found', 'ทั้งหมดที่มีข้อมูล (' + mTh(lf.monthly[0].month) + ' – ' + mTh(lf.monthly[lf.monthly.length - 1].month) + ')', 'รวม ' + n(lf.total) + ' รายการ — แจ้งของหาย ' + n(lf.byType['สิ่งของสูญหาย']) + ', เก็บของได้ ' + n(lf.byType['พบสิ่งของ']) + ', แบบฟอร์มรับของคืน ' + n(lf.byType['รับของคืน']) + ' ฉบับ · สถานะ “รับของคืนแล้ว” ' + n(lf.returned) + ' รายการ (แบบฟอร์มรับของคืนกับสถานะรับคืนแล้วเป็นคนละตัวเลข)', asOf);
   }
   const g = M.gate;
   if (g && g.monthly && use.has('gate')) {
-    src.gate = 'แบบบันทึกรถเข้าและการสวมหมวกนิรภัย'; const last = g.daily[g.daily.length - 1], asOf = dTh(last.date), byM = {}; g.monthly.forEach((r) => { byM[r.month] = r; });
-    const avg = (r, k) => n(Math.round(r[k] / Math.max(1, r.days)));
-    g.monthly.forEach((r) => { const p = byM[prevMonth(r.month)];
-      add('รถเข้ามหาวิทยาลัยและหมวกนิรภัย', mTh(r.month) + ' (' + n(r.days) + ' วันที่มีข้อมูล)' + part(r.month), 'รถยนต์เข้า ' + n(r.cars) + ' คัน, รถจักรยานยนต์เข้า ' + n(r.motorcycles) + ' คัน, ผู้ไม่สวมหมวกนิรภัย ' + n(r.noHelmet) + ' ราย · เฉลี่ยต่อวันที่มีข้อมูล: รถยนต์ ' + avg(r, 'cars') + ', จักรยานยนต์ ' + avg(r, 'motorcycles') + ', ไม่สวมหมวก ' + avg(r, 'noHelmet')
-        + (p ? ' · เทียบ ' + mTh(p.month) + ' (ยอดรวม จำนวนวันที่มีข้อมูลอาจต่างกัน): รถยนต์ ' + delta(r.cars, p.cars) + ', ไม่สวมหมวก ' + delta(r.noHelmet, p.noHelmet) : '') + ' — มีเฉพาะจำนวนรถเข้า ไม่มีข้อมูลรถออก และไม่มีตัวหารสำหรับคิดอัตราการสวมหมวก', asOf); });
-    const d = g.daily.filter((r) => r.date === today)[0];
-    add('รถเข้ามหาวิทยาลัยและหมวกนิรภัย', 'วันนี้ ' + dTh(today), d ? 'รถยนต์เข้า ' + n(d.cars) + ' คัน, รถจักรยานยนต์เข้า ' + n(d.motorcycles) + ' คัน, ไม่สวมหมวก ' + n(d.noHelmet) + ' ราย' : 'ยังไม่มีข้อมูลของวันนี้ — วันล่าสุดที่มีข้อมูลคือ ' + dTh(last.date) + ' (รถยนต์ ' + n(last.cars) + ' คัน, รถจักรยานยนต์ ' + n(last.motorcycles) + ' คัน, ไม่สวมหมวก ' + n(last.noHelmet) + ' ราย)', asOf);
+    src.gate = 'แบบบันทึกจำนวนรถเข้าและผู้ไม่สวมหมวกนิรภัย (เจ้าหน้าที่บันทึก)'; const last = g.daily[g.daily.length - 1], asOf = dTh(last.date), GT = 'รถเข้ามหาวิทยาลัยและหมวกนิรภัย';
+    const gLine = (rows) => { const a = MX.gateSum(rows, 'cars'), h = MX.gateSum(rows, 'helmet'), same = a.days === h.days, sc = MX.scopeTxt(rows, g.gates), dn = (S) => (same || !S.days ? '' : ' จาก ' + n(S.days) + ' วัน');
+      return 'ยอดสะสม: รถเข้ารวม ' + qty(a, 'คัน') + ' (รถยนต์ ' + qty(MX.gateSum(rows, 'c'), 'คัน') + ', รถจักรยานยนต์ ' + qty(MX.gateSum(rows, 'm'), 'คัน') + '), ผู้ไม่สวมหมวกนิรภัย ' + qty(h, 'ราย') + ' · ค่าเฉลี่ยต่อวัน' + (same ? 'จาก ' + n(a.days) + ' วันที่มีข้อมูล' : 'ที่มีข้อมูล') + ': รถเข้า ' + avgQ(a, 'คัน') + dn(a) + ', ผู้ไม่สวมหมวก ' + avgQ(h, 'ราย') + dn(h) + (sc ? ' · ' + sc : ''); };
+    const gCmp = (R) => say('รถเข้า', CMP.gate(R, 'cars'), 'คัน/วัน') + say('ผู้ไม่สวมหมวก', CMP.gate(R, 'helmet'), 'ราย/วัน'), inM = (m) => g.daily.filter((r) => r.date.slice(0, 7) === m);
+    add(GT, 'ที่มาและขอบเขต', GATE_SRC + (g.gates ? ' · ประตูที่มีช่องบันทึก: ' + g.gates.join(', ') + ' (ประตูอื่นไม่มีข้อมูลในต้นทาง ไม่ใช่ 0)' : '') + ' · ค่า 0 คงตามที่บันทึก ยังไม่ยืนยันว่าไม่มีรถหรือไม่ได้นับ', asOf);
+    g.monthly.forEach((r) => { const rows = inM(r.month); if (rows.length) add(GT, mTh(r.month) + part(r.month), gLine(rows) + (wantCmp(r.month) ? gCmp(RM(r.month)) : ''), asOf); });
+    if (RV) { const rows = g.daily.filter((r) => r.date >= RV.from && r.date <= RV.to); if (rows.length) add(GT, 'ช่วงที่กำลังดู ' + rLabel, gLine(rows) + gCmp(RV), asOf); }
+    // รายประตู: เดือนนี้ เดือนก่อน และทุกเดือนเมื่อถามถึงประตู · รวมทุกประตูที่มีการบันทึก ไม่คัดออกตามประเภทกล้อง
+    if (/ประตู|gate/i.test(question || '')) g.monthly.map((r) => r.month).slice(-6).forEach((m) => { const t = MX.hasGates(inM(m)) ? gateTxt(inM(m), g.gates) : ''; if (t) add(GT, 'รายประตู ' + mTh(m) + part(m), t, asOf); });
+    if (/ประตู|gate/i.test(question || '') && g.gates) {      // ถามถึงประตู → ผลเทียบรายประตูของเดือนล่าสุดที่มีข้อมูล (กติกาเดียวกับหน้ารายละเอียด)
+      const m = last.date.slice(0, 7), per = [['cars', 'รถเข้า', 'คัน/วัน'], ['helmet', 'ผู้ไม่สวมหมวก', 'ราย/วัน']].flatMap(([k, nm, u]) => g.gates.map((x) => { const c = CMP.gate(RM(m), k, x); return c && c.code !== 'nodata' && c.code !== 'nogate' ? MX.cmpSentence('ประตู ' + x + ' ' + nm, c, u) : ''; })).filter(Boolean);
+      if (per.length) add(GT, 'เทียบรายประตู ' + mTh(m) + part(m), per.join(' | '), asOf);
+    }
+    const miss = [], rdG = LI.topics && LI.topics.gate ? String(LI.topics.gate).slice(0, 10) : last.date; if (last.date >= curM + '-01' || rdG >= curM + '-02') for (let x = curM + '-01'; x < rdG && x < today; x = addDay(x, 1)) if (!g.daily.some((r) => r.date === x)) miss.push(x);
+    if (miss.length) add(GT, 'วันที่ยังไม่มีข้อมูลในเดือนนี้', miss.map(dTh).join(', ') + ' — ไม่มีแถวในต้นทาง ไม่ใช่ 0', asOf);
+    // รอบ 15.3: รายการที่รอเจ้าของข้อมูลยืนยัน (ชุดเดียวกับหน้ารายละเอียด) ของเดือนนี้และเดือนก่อน — บอกสิ่งที่ระบบใช้อยู่ ไม่แก้ค่า
+    const PD = MX.pending(g, prevMonth(curM) + '-01', today), WAIT = 'รายการที่รอเจ้าของข้อมูลยืนยัน (เดือนก่อนถึงวันนี้)', carsOf = (r) => qty(MX.gateSum([r], 'cars'), 'คัน'), gz = [...new Set(PD.zero.map((x) => x.gate))];
+    if (PD.dup.length) add(GT, WAIT, 'วันที่ซ้ำ: ' + PD.dup.map((x) => dTh(x.date) + (x.rows.length ? ' มี ' + n(x.rows.length) + ' แถว (' + x.rows.map((r) => 'รถเข้า ' + carsOf(r) + (r.used ? ' ใช้แถวนี้' : '')).join(' / ') + ')' : ' มีมากกว่า 1 แถว') + (x.cars.length || x.helmet.length ? '' : ' ค่าเท่ากันทุกแถว')).join(', ') + ' — ใช้แถวหลังสุด ไม่บวกซ้ำ ช่วงที่รวมวันซึ่งแถวค่าไม่ตรงกันยังไม่สรุปแนวโน้ม', asOf);
+    if (gz.length) add(GT, WAIT, 'ค่า 0 ที่ยังไม่ยืนยันว่าไม่มีรถหรือไม่ได้นับ: ' + gz.map((x) => 'ประตู ' + x + ' ' + PD.zero.filter((z) => z.gate === x).map((z) => z.kind + ' ' + n(z.days.length) + ' วัน').join(' ')).join(', ') + ' — นับเป็น 0 ตามที่บันทึก', asOf);
+    const odd = PD.odd.slice(-6); if (odd.length) add(GT, 'ค่าที่รอตรวจสอบ (ยังไม่ทราบสาเหตุ ยอดรวมไม่ได้ตัดออก)', odd.map((o) => dTh(o.date) + (o.gate ? ' ประตู ' + o.gate : '') + ' บันทึกรถจักรยานยนต์ ' + (o.m == null ? 'ว่าง' : n(o.m) + ' คัน') + ' แต่ผู้ไม่สวมหมวก ' + n(o.h) + ' ราย').join(' · '), asOf);
+    add(GT, 'วันนี้ ' + dTh(today), TL.gate, asOf); viewing(GT, 'gate', asOf);
   }
   const c = M.cctv;
   if (c && c.monthly && use.has('cctv')) { src.cctv = 'คำขอดูกล้อง CCTV';      // รอบ 14.5: เวลาอ้างอิง = เวลาอ่านต้นทาง (สด) หรือเวลาทำไฟล์สรุป — ไม่ใช่วันที่คำขอล่าสุด
     const cAt = dTh(LI.topics && LI.topics.cctv ? LI.topics.cctv : c.readAt || c.checkedAt || c.updated), kv = (o) => Object.keys(o || {}).filter((k) => o[k]).map((k) => k + ' ' + n(o[k])).join(', ');
-    c.monthly.slice(-12).forEach((r) => add('คำขอดูกล้อง CCTV', mTh(r.month), n(r.count) + ' คำขอ' + (r.byStatus ? ' (' + kv(r.byStatus) + ')' : ''), cAt));
+    c.monthly.slice(-12).forEach((r) => add('คำขอดูกล้อง CCTV', mTh(r.month) + part(r.month), n(r.count) + ' คำขอ' + (r.byStatus ? ' (' + kv(r.byStatus) + ')' : '') + (wantCmp(r.month) ? say('คำขอ', CMP.cctv(RM(r.month)), 'คำขอ') : ''), cAt));
+    if (TL.cctv) add('คำขอดูกล้อง CCTV', 'วันนี้ ' + dTh(today), TL.cctv, cAt); viewing('คำขอดูกล้อง CCTV', 'cctv', cAt);
     add('คำขอดูกล้อง CCTV', 'ทั้งหมดที่มีข้อมูล', n(c.total) + ' คำขอ' + (c.byStatus ? ' · สถานะ: ' + kv(c.byStatus) : '') + (c.footage ? ' · ผลตรวจภาพ: ' + kv(c.footage) : '') + (c.updated ? ' · คำขอล่าสุด ' + dTh(c.updated) : '')
       + ((c.byUnit && (c.byUnit.MLC || c.byUnit.LA || c.byUnit.PMH)) ? ' · มีคำขอของ MLC/LA/PMH' : ' · ทั้งหมดเป็นพื้นที่ส่วนกลาง (ยังไม่มีคำขอของ MLC, LA, PMH)'), cAt); }
   const aw = X.anywheel;
@@ -148,18 +205,18 @@ export function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
   const vr = M.vehicleRegistration;
   if (vr && vr.rows && use.has('vehicle')) { src.vehicle = 'ทะเบียนยานพาหนะ'; const SM = 'นักศึกษา – รถจักรยานยนต์', sm = vr.studentMoto, ks = Object.keys(vr.rows), have = ks.filter((k) => vr.rows[k] != null);
     const snapKs = ks.filter((k) => k !== SM || !sm);
-    add('ทะเบียนยานพาหนะ (ไฟล์สรุป ไม่ใช่ข้อมูลสด)', 'ยอดจากแถวสุดท้ายของ Sheet (1 แถว = 1 รายการ ยังไม่ตัดรายการซ้ำ/ยกเลิก)', snapKs.map((k) => k + ' ' + (vr.rows[k] == null ? 'ไม่มีข้อมูลยืนยัน' + (k === SM && vr.studentMotoErr ? ' — อ่านสดไม่สำเร็จ: ' + why(vr.studentMotoErr) : '') : n(vr.rows[k]) + ' รายการ')).join(', '), dTh(vr.updated));
-    if (sm) { add('ทะเบียนยานพาหนะ ' + SM + ' (อ่านสด)', dTh(sm.range.from) + ' – ' + dTh(sm.range.to), 'รายการลงทะเบียน ' + n(sm.registrations) + ' รายการ (1 RefCode = 1 รายการ · RefCode ซ้ำ ' + n(sm.duplicateRefs) + ' แถวนับครั้งเดียว · แถวไม่มี RefCode ' + n(sm.rowsWithoutRef) + ' แถวไม่นับ) · จำนวนรถตามที่กรอก ' + n(sm.vehiclesDeclared) + ' คัน (ไม่กรอก ' + n(sm.rowsNoCount) + ' รายการ) · ช่องทะเบียนรถที่กรอก ' + n(sm.platesFilled) + ' ช่อง (จำนวนรถไม่ตรงกับช่องทะเบียน ' + n(sm.rowsCountMismatch) + ' รายการ)', dTh(sm.checkedAt));
-      add('ทะเบียนยานพาหนะ ' + SM + ' (อ่านสด)', 'แยกตามหมวด (หน่วย: รายการลงทะเบียน)', 'วิทยาเขต: ' + topObj(sm.byCampus, 8, 'รายการ') + ' · ประเภทเครื่องยนต์: ' + topObj(sm.byEngine, 8, 'รายการ') + ' · คณะ/ส่วนงาน (อันดับแรก): ' + topObj(sm.byFaculty, 6, 'รายการ'), dTh(sm.checkedAt)); }
+    add('ทะเบียนยานพาหนะ (ไฟล์สรุป ไม่ใช่ผลอ่านต้นทาง)', 'ยอดจากแถวสุดท้ายของ Sheet (1 แถว = 1 รายการ ยังไม่ตัดรายการซ้ำ/ยกเลิก)', snapKs.map((k) => k + ' ' + (vr.rows[k] == null ? 'ไม่มีข้อมูลยืนยัน' + (k === SM && vr.studentMotoErr ? ' — อ่านต้นทางไม่สำเร็จ: ' + why(vr.studentMotoErr) : '') : n(vr.rows[k]) + ' รายการ')).join(', '), dTh(vr.updated));
+    if (sm) { add('ทะเบียนยานพาหนะ ' + SM + ' (อ่านจากต้นทาง)', dTh(sm.range.from) + ' – ' + dTh(sm.range.to), 'รายการลงทะเบียน ' + n(sm.registrations) + ' รายการ (1 RefCode = 1 รายการ · RefCode ซ้ำ ' + n(sm.duplicateRefs) + ' แถวนับครั้งเดียว · แถวไม่มี RefCode ' + n(sm.rowsWithoutRef) + ' แถวไม่นับ) · จำนวนรถตามที่กรอก ' + n(sm.vehiclesDeclared) + ' คัน (ไม่กรอก ' + n(sm.rowsNoCount) + ' รายการ) · ช่องทะเบียนรถที่กรอก ' + n(sm.platesFilled) + ' ช่อง (จำนวนรถไม่ตรงกับช่องทะเบียน ' + n(sm.rowsCountMismatch) + ' รายการ)', dTh(sm.checkedAt));
+      add('ทะเบียนยานพาหนะ ' + SM + ' (อ่านจากต้นทาง)', 'แยกตามหมวด (หน่วย: รายการลงทะเบียน)', 'วิทยาเขต: ' + topObj(sm.byCampus, 8, 'รายการ') + ' · ประเภทเครื่องยนต์: ' + topObj(sm.byEngine, 8, 'รายการ') + ' · คณะ/ส่วนงาน (อันดับแรก): ' + topObj(sm.byFaculty, 6, 'รายการ'), dTh(sm.checkedAt)); }
     const tot = have.reduce((a, k) => a + vr.rows[k], 0);
-    add('ทะเบียนยานพาหนะ', 'ยอดรวม (ตัวเลขเดียวกับหน้าเว็บ)', 'รวม ' + n(tot) + ' รายการ จาก ' + have.length + ' ประเภทที่มีข้อมูล (' + have.join(', ') + ')' + (have.length < ks.length ? ' — ไม่รวม ' + ks.filter((k) => vr.rows[k] == null).join(', ') + ' เพราะไม่มีข้อมูลยืนยัน' : '') + (sm ? ' · หมายเหตุ: ยอดรวมนี้ไม่ใช่ข้อมูลสดทั้งหมด — สดเฉพาะ ' + SM + ' (นับตาม RefCode) ส่วนประเภทอื่นเป็นยอดจากไฟล์สรุป ณ ' + dTh(vr.updated) + ' นับตามแถว จึงเป็นการรวมตัวเลขต่างเวลา/ต่างนิยาม ห้ามเรียกยอดรวมนี้ว่า “ข้อมูลสด”' : ''), sm ? dTh(sm.checkedAt) + ' (สด) / ' + dTh(vr.updated) + ' (ไฟล์สรุป)' : dTh(vr.updated)); }
+    add('ทะเบียนยานพาหนะ', 'ยอดรวม (ตัวเลขเดียวกับหน้าเว็บ)', 'รวม ' + n(tot) + ' รายการ จาก ' + have.length + ' ประเภทที่มีข้อมูล (' + have.join(', ') + ')' + (have.length < ks.length ? ' — ไม่รวม ' + ks.filter((k) => vr.rows[k] == null).join(', ') + ' เพราะไม่มีข้อมูลยืนยัน' : '') + (sm ? ' · หมายเหตุ: ยอดรวมนี้อ่านจากต้นทางเฉพาะ ' + SM + ' (นับตาม RefCode) ส่วนประเภทอื่นเป็นยอดจากไฟล์สรุป ณ ' + dTh(vr.updated) + ' นับตามแถว จึงเป็นการรวมตัวเลขต่างเวลา/ต่างนิยาม ห้ามบอกว่ายอดรวมนี้เป็นข้อมูล ณ เวลาเดียวกัน' : ''), sm ? dTh(sm.checkedAt) + ' (อ่านต้นทาง) / ' + dTh(vr.updated) + ' (ไฟล์สรุป)' : dTh(vr.updated)); }
   const oc = X.opsCheck;
   if (oc && use.has('ops')) { src.ops = 'ข้อมูลงานจราจรออนไลน์'; add('ทะเบียนของงานจราจร', 'ยอดล่าสุด', 'ลานจอดรถ ' + n(oc.parkingLots) + ' ลาน, ยานพาหนะของงาน ' + n(oc.vehicles.total) + ' คัน, อุปกรณ์ดับเพลิง ' + n(oc.fireEquipment.total) + ' ชิ้น (ไม่รวม AED)', dTh(oc.checkedAt)); }
   const rt = X.ruenthaiSurvey;
   if (rt && rt.total != null && use.has('ruenthai')) { src.ruenthai = 'แบบสำรวจลานจอดรถเรือนไทย'; const R = rt.live;
-    if (R) { add('ลานจอดรถเรือนไทย (อ่านสด)', dTh(R.range.from) + ' – ' + dTh(R.range.to), 'แบบสำรวจที่ส่ง ' + n(R.surveys) + ' ฉบับ (1 Ref_Code = 1 ฉบับ · Ref_Code ซ้ำ ' + n(R.duplicateRefs) + ' แถวนับครั้งเดียว) · จำนวนรถตามที่กรอก (Car_Count) รวม ' + n(R.carsDeclared) + ' คัน — เป็นคนละหน่วยกับจำนวนแบบสำรวจ · ช่องประเภทรถที่กรอก ' + n(R.carTypesFilled) + ' ช่อง, ช่องทะเบียนที่กรอก ' + n(R.platesFilled) + ' ช่อง (Car_Count ไม่ตรงกับช่องที่กรอก ' + n(R.rowsCarMismatch) + ' ฉบับ) · ไม่มีจำนวนผู้มีสิทธิ์ตอบ จึงคิดอัตราตอบกลับไม่ได้ และไม่ใช่ยอดอนุมัติ', dTh(R.checkedAt));
-      add('ลานจอดรถเรือนไทย (อ่านสด)', 'แยกตามหมวด (หน่วย: แบบสำรวจ ยกเว้นประเภทรถเป็นช่องที่กรอก)', 'กลุ่ม: ' + topObj(R.byGroup, 8, 'ฉบับ') + ' · ประเภทผู้ใช้: ' + topObj(R.bySubType, 8, 'ฉบับ') + ' · ประเภทรถ (นับช่องประเภทรถที่กรอก): ' + topObj(R.byCarType, 8, 'ช่อง') + ' · สถานะกล้อง LPR (บันทึกต่อแบบสำรวจ จึงนับเป็นฉบับ ไม่ใช่คัน): ' + topObj(R.byLpr, 8, 'ฉบับ') + ' · คณะ/ส่วนงาน (อันดับแรก): ' + topObj(R.byFaculty, 6, 'ฉบับ'), dTh(R.checkedAt)); }
-    else add('ลานจอดรถเรือนไทย (ไฟล์สรุป ไม่ใช่ข้อมูลสด' + (rt.liveErr ? ' — อ่านสดไม่สำเร็จ: ' + why(rt.liveErr) : '') + ')', dTh(rt.from) + ' – ' + dTh(rt.to), 'แบบสำรวจที่ส่งเข้ามา ' + n(rt.total) + ' ฉบับ — ไม่ใช่จำนวนรถและไม่ใช่ยอดอนุมัติ · ไฟล์สรุปไม่มีจำนวนรถหรือการแยกกลุ่ม', dTh(rt.checkedAt)); }
+    if (R) { add('ลานจอดรถเรือนไทย (อ่านจากต้นทาง)', dTh(R.range.from) + ' – ' + dTh(R.range.to), 'แบบสำรวจที่ส่ง ' + n(R.surveys) + ' ฉบับ (1 Ref_Code = 1 ฉบับ · Ref_Code ซ้ำ ' + n(R.duplicateRefs) + ' แถวนับครั้งเดียว) · จำนวนรถตามที่กรอก (Car_Count) รวม ' + n(R.carsDeclared) + ' คัน — เป็นคนละหน่วยกับจำนวนแบบสำรวจ · ช่องประเภทรถที่กรอก ' + n(R.carTypesFilled) + ' ช่อง, ช่องทะเบียนที่กรอก ' + n(R.platesFilled) + ' ช่อง (Car_Count ไม่ตรงกับช่องที่กรอก ' + n(R.rowsCarMismatch) + ' ฉบับ) · ไม่มีจำนวนผู้มีสิทธิ์ตอบ จึงคิดอัตราตอบกลับไม่ได้ และไม่ใช่ยอดอนุมัติ', dTh(R.checkedAt));
+      add('ลานจอดรถเรือนไทย (อ่านจากต้นทาง)', 'แยกตามหมวด (หน่วย: แบบสำรวจ ยกเว้นประเภทรถเป็นช่องที่กรอก)', 'กลุ่ม: ' + topObj(R.byGroup, 8, 'ฉบับ') + ' · ประเภทผู้ใช้: ' + topObj(R.bySubType, 8, 'ฉบับ') + ' · ประเภทรถ (นับช่องประเภทรถที่กรอก): ' + topObj(R.byCarType, 8, 'ช่อง') + ' · สถานะกล้อง LPR (บันทึกต่อแบบสำรวจ จึงนับเป็นฉบับ ไม่ใช่คัน): ' + topObj(R.byLpr, 8, 'ฉบับ') + ' · คณะ/ส่วนงาน (อันดับแรก): ' + topObj(R.byFaculty, 6, 'ฉบับ'), dTh(R.checkedAt)); }
+    else add('ลานจอดรถเรือนไทย (ไฟล์สรุป ไม่ใช่ผลอ่านต้นทาง' + (rt.liveErr ? ' — อ่านต้นทางไม่สำเร็จ: ' + why(rt.liveErr) : '') + ')', dTh(rt.from) + ' – ' + dTh(rt.to), 'แบบสำรวจที่ส่งเข้ามา ' + n(rt.total) + ' ฉบับ — ไม่ใช่จำนวนรถและไม่ใช่ยอดอนุมัติ · ไฟล์สรุปไม่มีจำนวนรถหรือการแยกกลุ่ม', dTh(rt.checkedAt)); }
   // รอบ 14·P2: หัวข้อที่มีเฉพาะไฟล์สรุปรายเดือน — ถ้าไม่มีเดือนปัจจุบัน บอกชัดว่ายังไม่มี (กันโมเดลเดา/ใช้เดือนอื่นแทน)
   [['cctv', c && c.monthly, 'คำขอดูกล้อง CCTV', c && (LI.topics && LI.topics.cctv || c.readAt || c.checkedAt || c.updated), c && c.readAt && !c.snapshot], ['anywheel', aw && aw.monthly, 'จักรยาน Anywheel', aw && (LI.topics && LI.topics.anywheel || aw.readAt || aw.checkedAt), aw && !aw.snapshot], ['tram', tr && tr.monthly, 'รถรางบริการพิเศษ', tr && tr.updated]].forEach((x) => {
     if (!use.has(x[0]) || !x[1] || !x[1].length || x[1].some((r) => r.month === curM)) return;
@@ -167,7 +224,44 @@ export function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
   const others = Object.keys(TOPICS).filter((k) => !use.has(k));
   if (others.length) L.push('หัวข้ออื่นที่ระบบมีข้อมูล (ไม่ได้แนบมาในรอบนี้ — ถ้าผู้ใช้ถามถึง ให้บอกว่าถามเรื่องนั้นโดยตรงได้): ' + others.map((k) => ({ incidents: 'เหตุการณ์/อุบัติเหตุ', lostfound: 'Lost & Found', gate: 'รถเข้าและหมวกนิรภัย', cctv: 'คำขอดูกล้อง CCTV', anywheel: 'จักรยาน Anywheel', tram: 'รถราง', guard: 'ความพึงพอใจ รปภ.', vehicle: 'ทะเบียนยานพาหนะ', ops: 'ลานจอด/ยานพาหนะของงาน/อุปกรณ์ดับเพลิง', ruenthai: 'ลานจอดเรือนไทย' })[k]).join(', '));
   L.push('เมนูในเว็บนี้ที่แนะนำได้ (เขียนเป็น #รหัส เช่น #traffic หน้าเว็บจะทำเป็นลิงก์ให้): ' + NAV_HINTS.map((h) => h[0] + ' #' + h[1]).join(' · '));
-  return { text: L.join('\n'), sources: Object.keys(src).map((k) => src[k]), topics: Object.keys(src), live: Object.keys(src).filter((k) => LI.topics && LI.topics[k]), snapshot: Object.keys(src).filter((k) => !(LI.topics && LI.topics[k])).map((k) => src[k]).concat(src.vehicle && LI.topics && LI.topics.vehicle ? ['ทะเบียนยานพาหนะ (บุคลากร และนักศึกษา–รถยนต์)'] : []), asOf: asOfSeen.length ? asOfSeen.slice(0, 4).join(' · ') : dTh(String((X.generatedAt || (stats && stats.generatedAt) || '')).slice(0, 16).replace('T', ' ')) };
+  const trend = use.has('gate') && g && g.daily && g.monthly ? gateTrends(CMP, RM, g, RV) : null;      // แนวโน้มรถเข้า/หมวกที่หน้าหลักสรุปได้จริง ใช้ตรวจคำตอบของโมเดล
+  return { text: L.join('\n'), trend, gateNote: trend ? gateNote(CMP, RM, g, question || '', { prev: prevMonth(curM), m: span === 1 ? from : '', R: RV, label: rLabel, day: ctx && ctx.period === 'today', today: TL.gate, todayTh: dTh(today), view: DL.gate, viewTh: DR && DR.label }) : '', sources: Object.keys(src).map((k) => src[k]), topics: Object.keys(src), live: Object.keys(src).filter((k) => LI.topics && LI.topics[k]), snapshot: Object.keys(src).filter((k) => !(LI.topics && LI.topics[k])).map((k) => src[k]).concat(src.vehicle && LI.topics && LI.topics.vehicle ? ['ทะเบียนยานพาหนะ (บุคลากร และนักศึกษา–รถยนต์)'] : []), asOf: asOfSeen.length ? asOfSeen.slice(0, 4).join(' · ') : dTh(String((X.generatedAt || (stats && stats.generatedAt) || '')).slice(0, 16).replace('T', ' ')) };
+}
+
+// รอบ 15.2: กันคำตอบที่ขัดกับหน้าหลัก — คำตอบบอกว่ารถเข้า/ผู้ไม่สวมหมวกเพิ่มหรือลดได้ เฉพาะผลที่กติกาเดียวกันสรุปได้ และต้องตรงขอบเขตประตูกับทิศทาง
+function gateTrends(CMP, RM, g, RV) {
+  const out = [], put = (kind, gates, c) => { if (c && c.state !== 'none' && c.diff) out.push({ kind, gates, dir: Math.sign(c.diff) }); };
+  for (const kind of ['cars', 'helmet']) { for (const R of g.monthly.map((r) => RM(r.month)).concat(RV || [])) { const c = CMP.gate(R, kind); put(kind, null, c); if (c && c.sub) put(kind, c.sub.gates, c.sub.cmp); }
+    for (const x of g.gates || []) put(kind, [x], CMP.gate(RM(g.daily[g.daily.length - 1].date.slice(0, 7)), kind, x)); }
+  return out;
+}
+function gateNote(CMP, RM, g, q, V) {      // คำตอบสำรองจากโค้ด: ยอดสะสม ค่าเฉลี่ย และผลเทียบของช่วงที่ถาม
+  // ช่วง: เดือนที่ระบุชื่อ → “เดือนก่อน” ที่ไม่ได้ใช้เป็นตัวเทียบ → “เดือนนี้” → ช่วงที่กำลังดู → เดือนล่าสุดที่มีข้อมูล
+  const has = g.monthly.map((r) => r.month), s = q.replace(/\s+/g, ''), nm = has.filter((x) => [TH, THF].some((L) => s.includes(L[+x.slice(5, 7) - 1]))).pop(), pv = /(?<!เทียบ|กับ|กว่า|จาก)เดือน(?:ก่อน|ที่แล้ว|ที่ผ่านมา)/.test(s) ? V.prev : '', cur = /เดือนนี้/.test(s);
+  if (V.today && !nm && !pv && !cur && (V.day || /วันนี้/.test(s))) return '• วันนี้ ' + V.todayTh + ': ' + V.today + '\n• ยอดของวันเดียวยังไม่ใช้สรุปแนวโน้ม\nดูรายประตูได้ที่ #gate';
+  if (V.view && !nm && !pv && !cur) return '• ' + V.viewTh + ': ' + V.view + '\n• ยอดของช่วงที่เปิดดูนี้ยังไม่ใช้สรุปแนวโน้ม\nดูรายประตูได้ที่ #gate';
+  const pick = [nm, pv, cur ? '' : V.m].filter((x) => x && has.includes(x))[0], many = !pick && !cur && V.R, m = pick || g.daily[g.daily.length - 1].date.slice(0, 7), R = many || RM(m), nmR = many ? V.label : mTh(m);
+  const rows = g.daily.filter((r) => r.date >= R.from && r.date <= R.to), only = /หมวก/.test(q) === /รถเข้า|รถยนต์|จักรยานยนต์|จยย/.test(q) ? '' : /หมวก/.test(q) ? 'helmet' : 'cars', out = [];
+  const names = [...new Set(gatesIn(q.replace(/ประตู\s*ที่\s*/g, 'ประตู ')))], by = MX.hasGates(rows), asked = by ? names.filter((x) => g.gates.includes(x)) : [];      // ถามถึงประตูใด ตอบของประตูนั้น
+  for (const [k, nm, u] of [['cars', 'รถเข้า', 'คัน'], ['helmet', 'ผู้ไม่สวมหมวก', 'ราย']]) { if (only && only !== k) continue;
+    const line = (who, L, c) => { const S = MX.gateSum(L, k); out.push('• ' + nm + who + ' ' + nmR + (S.days ? ' รวม ' + (who && k === 'cars' ? carQ(L, ' ') : n(S.total) + ' ' + u) + ' เฉลี่ย ' + avgQ(S, u) + ' จาก ' + n(S.days) + ' วันที่มีข้อมูล' : ' ไม่มีข้อมูลที่บันทึก (ช่องว่างในต้นทาง ไม่ใช่ 0)') + (c && c.code !== 'nodata' ? ' — ' + MX.cmpSentence('', c, u + '/วัน').trim() : '')); };
+    if (!by || !names.length) line('', rows, CMP.gate(R, k)); else asked.forEach((x) => line(' ประตู ' + x, MX.gateOnly(rows, g.gates, x), CMP.gate(R, k, x))); }
+  if (names.length && !by) out.push('• ผลที่มีตอนนี้ไม่แยกรายประตู');
+  if (by) names.filter((x) => !g.gates.includes(x)).forEach((x) => out.push('• ประตู ' + x + ' ไม่มีช่องบันทึกในต้นทาง จึงไม่มีข้อมูล (ไม่ใช่ 0)'));
+  return out.join('\n') + '\nดูรายประตูได้ที่ #gate';
+}
+const THAN = '\\s*(?:ใน|ของ)?\\s*(?:เดือน|ช่วง|ปี|' + TH.map((m) => m.replace(/\./g, '\\.')).join('|') + '|' + THF.join('|') + ')', UP_RX = new RegExp('เพิ่มขึ้น|สูงขึ้น|มากขึ้น|(?:มาก|สูง)กว่า' + THAN), DOWN_RX = new RegExp('ลดลง|ต่ำลง|น้อยลง|(?:น้อย|ต่ำ)กว่า' + THAN), HEDGE_RX = /ยังไม่สรุป|ยังสรุป[^\n]{0,24}ไม่ได้|สรุปไม่ได้|เทียบ[^\n]{0,16}ไม่ได้|ยังไม่พอให้สรุป/;
+const gatesIn = (s) => [...s.matchAll(/ประตู\s*((?:\d+(?:\s*(?:,|และ|กับ|\/)\s*(?:ประตู\s*)?(?=\d))?)+)/g)].flatMap((m) => m[1].match(/\d+/g));
+export function trendOk(reply, facts, shownTopics) {      // แยกทีละประโยค (“ธ.ค. 2569” ไม่ใช่จุดจบประโยค ชื่อประตูจึงอยู่กับทิศทางของมัน)
+  if (!facts || !facts.trend || !shownTopics.includes('gate')) return true;
+  return String(reply).split(/[\n•|]|(?<=[!?]|(?<!\.[ก-ฮ])\.)\s|\s·\s/).every((s) => { const up = UP_RX.test(s), down = DOWN_RX.test(s); if (!(up || down) || HEDGE_RX.test(s) || !/รถเข้า|รถยนต์|จักรยานยนต์|จยย|คัน|หมวก|ประตู/.test(s)) return true;
+    const kind = /หมวก|ราย/.test(s) ? 'helmet' : 'cars', G = [...new Set(gatesIn(s))].sort(), dir = up && down ? 0 : up ? 1 : -1, has = (list) => facts.trend.some((t) => t.kind === kind && t.dir === dir && String(t.gates || '') === String(list || ''));
+    return has(G) || (G.length > 1 && G.every((x) => has([x]))); });
+}
+// ทิศทางต้องตรงกับข้อเท็จจริง: “เพิ่มขึ้น N” ใช้ได้เมื่อข้อเท็จจริงเขียนว่าเพิ่มขึ้น N (จำนวนหรือร้อยละ) ไม่ใช่ลดลง N
+export function directionOk(reply, factsText) {
+  const pairs = (t) => { const o = { 'เพิ่มขึ้น': new Set(), 'ลดลง': new Set() }; for (const m of String(t).matchAll(/(เพิ่มขึ้น|ลดลง)([^\n·|]{0,40})/g)) for (const x of m[2].match(/\d[\d,]*(?:\.\d+)?/g) || []) o[m[1]].add(x.replace(/,/g, '')); return o; }, R = pairs(reply), F = pairs(factsText);
+  return [['เพิ่มขึ้น', 'ลดลง'], ['ลดลง', 'เพิ่มขึ้น']].every(([a, b]) => [...R[a]].every((x) => F[a].has(x) || !F[b].has(x)));
 }
 
 // ตัวเลขในคำตอบต้องมาจากข้อเท็จจริง คำถาม/บทสนทนาก่อนหน้า หรือเป็นส่วนของวันที่/เวลา/ปี — นอกนั้นถือว่าโมเดลคิดเลขเอง/เดา แล้วไม่ส่งคำตอบนั้นออกไป
@@ -216,21 +310,26 @@ export function monthOfQuestion(q, nowMs) {
     if (m) { let y = m[1] ? +m[1] : +curM.slice(0, 4); if (y > 2400) y -= 543; const mm = y + '-' + String(i + 1).padStart(2, '0'); return mm > curM && !m[1] ? (y - 1) + '-' + String(i + 1).padStart(2, '0') : mm; } }
   return '';
 }
+// รอบ 15.3: ทุกหน้าที่รองรับช่วงได้ลิงก์พร้อมช่วงเดียวกับคำตอบ · กำลังดู “วันนี้” = ลิงก์ของวันนี้ ไม่ใช่ทั้งเดือน · ปีนี้ = เทียบปีก่อนเหมือนหน้าหลัก
+const RANGE_ROUTES = ['traffic', 'gate', 'lostfound', 'cctv'];
 export function actionsFor(topics, q, ctx, nowMs) {
-  const m = monthOfQuestion(q, nowMs), from = m ? m + '-01' : ctx && isMonth(ctx.from) ? ctx.from + '-01' : '', to = m ? lastDay(m) : ctx && isMonth(ctx.to) ? lastDay(ctx.to) : '', out = [], seen = {};
-  topics.forEach((t) => (ACTION_ROUTES[t] || []).forEach((a) => { if (seen[a[0]]) return; seen[a[0]] = 1; const o = { route: a[0], label: a[1] }; if (a[0] === 'traffic' && from && to) { o.from = from; o.to = to; o.label += ' ' + (from.slice(0, 7) === to.slice(0, 7) ? mTh(from.slice(0, 7)) : mTh(from.slice(0, 7)) + ' – ' + mTh(to.slice(0, 7))); } out.push(o); }));
+  const today = new Date((nowMs || Date.now()) + 7 * 3600000).toISOString().slice(0, 10), t = String(q || ''), m = monthOfQuestion(q, nowMs), day = /วันนี้/.test(t) || (!m && ctx && ctx.period === 'today'), out = [], seen = {};
+  const V = day || m ? null : dayRange(ctx, today), from = day ? today : m ? m + '-01' : V ? V.from : ctx && isMonth(ctx.from) ? ctx.from + '-01' : '', to = day ? today : m ? lastDay(m) : V ? V.to : ctx && isMonth(ctx.to) ? lastDay(ctx.to) : '', year = !day && !m && ctx && ctx.period === 'year';
+  topics.forEach((k) => (ACTION_ROUTES[k] || []).forEach((a) => { if (seen[a[0]]) return; seen[a[0]] = 1; const o = { route: a[0], label: a[1] };
+    if (RANGE_ROUTES.includes(a[0]) && from && to) { o.from = from; o.to = to > today && from <= today ? today : to; if (year) o.cmp = 'year'; o.label += ' ' + (day ? 'วันนี้' : V ? V.label : from.slice(0, 7) === to.slice(0, 7) ? mTh(from.slice(0, 7)) : mTh(from.slice(0, 7)) + ' – ' + mTh(to.slice(0, 7))); } out.push(o); }));
   return out.slice(0, 4);
 }
-// หลักฐาน/ความสดรายหัวข้อ — คำเดียวกับป้ายสถานะบนหน้าเว็บ: live = ข้อมูลสด (อ่านจากต้นทางเมื่อ …) · stale = ผลที่อ่านสำเร็จล่าสุด (รอบล่าสุดอ่านไม่สำเร็จ) · snapshot = ไฟล์สรุป (ข้อมูลถึง …)
+// หลักฐาน/ความสดรายหัวข้อ — คำเดียวกับป้ายสถานะบนหน้าเว็บ: live = อ่านต้นทางสำเร็จ (ระบบอ่านข้อมูลเมื่อ … · ข้อมูลล่าสุดถึง …) · stale = ผลที่อ่านสำเร็จล่าสุด (รอบล่าสุดอ่านไม่สำเร็จ) · snapshot = ไฟล์สรุป (ข้อมูลถึง …)
 const EV_NAME = { incidents: 'รายงานเหตุการณ์', lostfound: 'Lost & Found', gate: 'รถเข้าและหมวกนิรภัย', cctv: 'คำขอดูกล้อง CCTV', anywheel: 'จักรยาน Anywheel', tram: 'รถรางบริการพิเศษ', guard: 'ความพึงพอใจ รปภ.', vehicle: 'ทะเบียนยานพาหนะ', ops: 'ทะเบียนของงานจราจร', ruenthai: 'ลานจอดเรือนไทย' };
 const EV_PART = { cctv: 'cctv', incidents: 'incidents', lostfound: 'lostfoundYear', gate: 'gate', vehicle: 'studentMoto', ruenthai: 'ruenthai', anywheel: 'anywheel' };
 export function evidenceFor(topics, stats, extra, liveInfo) {
   const M = (stats && stats.modules) || {}, X = extra || {}, LI = liveInfo || { topics: {}, errors: {} }, d = (s) => (s ? dTh(String(s).slice(0, 16).replace('T', ' ')) : '');
   const snapAt = { incidents: M.incidents && M.incidents.updated, lostfound: M.lostfound && M.lostfound.updated, gate: M.gate && M.gate.updated, cctv: M.cctv && (M.cctv.checkedAt || M.cctv.updated), anywheel: X.anywheel && X.anywheel.updated, tram: X.tram && X.tram.updated,
     guard: M.guardSatisfaction && M.guardSatisfaction.central && M.guardSatisfaction.central.updated, vehicle: M.vehicleRegistration && M.vehicleRegistration.updated, ops: X.opsCheck && X.opsCheck.checkedAt, ruenthai: X.ruenthaiSurvey && (X.ruenthaiSurvey.updated || X.ruenthaiSurvey.checkedAt) };
+  const lfD = (M.lostfound && M.lostfound.daily) || [], upTo = { incidents: X.incidentsDaily && X.incidentsDaily.lastEntry, lostfound: lfD.length ? lfD[lfD.length - 1].date : X.lostfoundDaily && X.lostfoundDaily.lastEntry, gate: M.gate && M.gate.range && M.gate.range.to, cctv: M.cctv && M.cctv.updated, anywheel: X.anywheel && X.anywheel.lastDate };      // รอบ 15.2: เวลาที่ระบบอ่าน ≠ วันที่ล่าสุดของข้อมูล
   return topics.map((t) => { const p = EV_PART[t], st = p && LI.stale && LI.stale[p];
     if (st) return { topic: t, name: EV_NAME[t], freshness: 'stale', at: d(st.at), text: 'ผลที่อ่านสำเร็จล่าสุดเมื่อ ' + d(st.at) + ' · รอบล่าสุดอ่านไม่สำเร็จ' };
-    if (LI.topics && LI.topics[t]) return { topic: t, name: EV_NAME[t], freshness: 'live', at: d(LI.topics[t]), text: 'ข้อมูลสด · อ่านจากต้นทางเมื่อ ' + d(LI.topics[t]) + (t === 'vehicle' ? ' (เฉพาะนักศึกษา–รถจักรยานยนต์ ประเภทอื่นเป็นไฟล์สรุป)' : '') };
+    if (LI.topics && LI.topics[t]) return { topic: t, name: EV_NAME[t], freshness: 'live', at: d(LI.topics[t]), text: 'ระบบอ่านข้อมูลเมื่อ ' + d(LI.topics[t]) + (upTo[t] ? ' · ข้อมูลล่าสุดถึง ' + dTh(String(upTo[t]).slice(0, 10)) : '') + (t === 'vehicle' ? ' (เฉพาะนักศึกษา–รถจักรยานยนต์ ประเภทอื่นเป็นไฟล์สรุป)' : '') };
     return { topic: t, name: EV_NAME[t], freshness: 'snapshot', at: d(snapAt[t]), text: 'ไฟล์สรุป' + (snapAt[t] ? ' (ข้อมูลถึง ' + d(snapAt[t]) + ')' : '') + (p && LI.errors && (LI.errors[p] || (t === 'lostfound' && LI.errors.lostfound)) ? ' — รอบนี้อ่านต้นทางไม่สำเร็จ' : '') }; });
 }
 // ตัวเลขที่ผู้ใช้ “อ้าง” ในคำถาม (เลข + หน่วยนับ) ไม่ถือเป็นหลักฐาน — คำตอบใช้เลขนั้นได้เฉพาะเมื่อกำลังแก้ว่าไม่ถูกต้อง
@@ -246,24 +345,26 @@ export function summarize(stats, extra, ctx, nowMs, liveInfo) {
   const M = (stats && stats.modules) || {}, X = extra || {}, today = new Date((nowMs || Date.now()) + 7 * 3600000).toISOString().slice(0, 10), curM = today.slice(0, 7);
   const from = ctx && isMonth(ctx.from) ? ctx.from : curM, to = ctx && isMonth(ctx.to) ? ctx.to : from, inR = (m) => m >= from && m <= to;
   const label = from === to ? mTh(from) : mTh(from) + ' – ' + mTh(to), span = (+to.slice(0, 4) * 12 + +to.slice(5, 7)) - (+from.slice(0, 4) * 12 + +from.slice(5, 7)) + 1;
-  const shift = (m, k) => { const t = +m.slice(0, 4) * 12 + +m.slice(5, 7) - 1 - k; return Math.floor(t / 12) + '-' + String(t % 12 + 1).padStart(2, '0'); };
-  const pFrom = shift(from, span), pTo = shift(to, span), inP = (m) => m >= pFrom && m <= pTo, pLabel = pFrom === pTo ? mTh(pFrom) : mTh(pFrom) + ' – ' + mTh(pTo), partial = to >= curM ? ' (เดือนปัจจุบันยังไม่ครบเดือน)' : '';
+  const partial = to >= curM ? ' (เดือนปัจจุบันยังไม่ครบเดือน)' : '', R = { from: from + '-01', to: to >= curM ? today : lastDay(to), n: ctx && ctx.period === 'year' ? 12 : span }, CMP = comparers(stats, extra, liveInfo, today), cmp = (name, c, unit) => (c ? ' · ' + MX.cmpSentence(name, c, unit) : '');      // รอบ 15.2: กติกาเทียบชุดเดียวกับหน้าหลัก
+  const V = dayRange(ctx, today); if (V || (ctx && ctx.period === 'today')) {      // รอบ 15.3: กำลังดู “วันนี้” → สรุปเฉพาะวันนี้ (เดิมสรุปทั้งเดือน) · รอบ 15.4: วันหรือช่วงวันอื่นที่เปิดอยู่ก็เช่นกัน
+    const TL = V ? dayLines(stats, extra, liveInfo, today, V.from, V.to) : todayLines(stats, extra, liveInfo, today), lb = V ? V.label : 'วันนี้ ' + dTh(today), P = [['incidents', 'เหตุการณ์'], ['lostfound', 'Lost & Found'], ['gate', 'รถเข้า/หมวกนิรภัย']].filter((x) => TL[x[0]]).map((x) => ({ topic: x[0], text: x[1] + ' ' + lb + ': ' + TL[x[0]] }));
+    return { label: lb, points: P, evidence: evidenceFor(P.map((x) => x.topic), stats, extra, liveInfo) };
+  }
   const pts = [], tot = (r) => Object.keys(r.byType || {}).reduce((a, k) => a + r.byType[k], 0);
   const inc = M.incidents;
-  if (inc && inc.monthly) { const rr = inc.monthly.filter((r) => inR(r.month)), pp = inc.monthly.filter((r) => inP(r.month)), byT = {};
+  if (inc && inc.monthly) { const rr = inc.monthly.filter((r) => inR(r.month)), byT = {};
     rr.forEach((r) => Object.keys(r.byType).forEach((k) => { byT[k] = (byT[k] || 0) + r.byType[k]; }));
     const all = sum(rr, tot), acc = Object.keys(byT).filter((k) => /อุบัติเหตุ/.test(k)).reduce((a, k) => a + byT[k], 0), top = Object.keys(byT).sort((a, b) => byT[b] - byT[a] || (a < b ? -1 : 1)).slice(0, 3);
-    if (rr.length) { pts.push({ topic: 'incidents', text: 'เหตุการณ์ ' + label + partial + ': รวม ' + n(all) + ' เหตุการณ์ (อุบัติเหตุ ' + n(acc) + ')' + (pp.length === span ? ' · เทียบ ' + pLabel + ' ' + delta(all, sum(pp, tot)) : ' · ไม่มีข้อมูลช่วงก่อนหน้าครบสำหรับเทียบ') });
+    if (rr.length) { pts.push({ topic: 'incidents', text: 'เหตุการณ์ ' + label + partial + ': รวม ' + n(all) + ' เหตุการณ์ (อุบัติเหตุ ' + n(acc) + ')' + cmp('อุบัติเหตุ', CMP.inc(R), 'ครั้ง') });
       if (top.length) pts.push({ topic: 'incidents', text: 'ประเภทที่พบมากสุด: ' + top.map((k, i) => (i + 1) + '. ' + k + ' (' + n(byT[k]) + ')').join(' · ') }); }
     else pts.push({ topic: 'incidents', text: 'เหตุการณ์ ' + label + ': ยังไม่มีข้อมูลในช่วงนี้' }); }
   const lf = M.lostfound;
   if (lf && lf.monthly) { const rr = lf.monthly.filter((r) => inR(r.month)), g = (k) => sum(rr, (r) => r.byType[k]);
-    if (rr.length) pts.push({ topic: 'lostfound', text: 'Lost & Found ' + label + ': แจ้งของหาย ' + n(g('สิ่งของสูญหาย')) + ' · เก็บของได้ ' + n(g('พบสิ่งของ')) + ' · แบบฟอร์มรับของคืน ' + n(g('รับของคืน')) + ' ฉบับ' }); }
+    if (rr.length) pts.push({ topic: 'lostfound', text: 'Lost & Found ' + label + ': แจ้งของหาย ' + n(g('สิ่งของสูญหาย')) + ' · เก็บของได้ ' + n(g('พบสิ่งของ')) + ' · แบบฟอร์มรับของคืน ' + n(g('รับของคืน')) + ' ฉบับ' + cmp('แจ้งของหาย', CMP.lost(R), 'รายการ') }); }
   const gt = M.gate;
-  if (gt && gt.monthly) { const rr = gt.monthly.filter((r) => inR(r.month)), pp = gt.monthly.filter((r) => inP(r.month));
-    if (rr.length) { const days = sum(rr, (r) => r.days), nh = sum(rr, (r) => r.noHelmet), pd = sum(pp, (r) => r.days), pnh = sum(pp, (r) => r.noHelmet);
-      pts.push({ topic: 'gate', text: 'รถเข้า ' + label + ' (' + n(days) + ' วันที่มีข้อมูล): รถยนต์ ' + n(sum(rr, (r) => r.cars)) + ' · จักรยานยนต์ ' + n(sum(rr, (r) => r.motorcycles)) + ' · ไม่สวมหมวก ' + n(nh) + ' ราย (เฉลี่ย ' + n(Math.round(nh / Math.max(1, days))) + '/วัน'
-        + (pp.length && pd ? ' เทียบ ' + pLabel + ' ' + n(Math.round(pnh / pd)) + '/วัน' : '') + ')' }); } }
+  if (gt && gt.daily) { const rows = gt.daily.filter((r) => r.date >= R.from && r.date <= R.to);
+    if (rows.length) { const a = MX.gateSum(rows, 'cars'), h = MX.gateSum(rows, 'helmet');
+      const sc = MX.scopeTxt(rows, gt.gates); pts.push({ topic: 'gate', text: 'รถเข้า ' + label + ': ' + carQ(rows, ' · ') + (a.days ? ' เฉลี่ย ' + avgQ(a, 'คัน') : '') + ' · ไม่สวมหมวก ' + qty(h, 'ราย') + (h.days ? ' เฉลี่ย ' + avgQ(h, 'ราย') : '') + ' · จาก ' + n(a.days) + ' วันที่มีข้อมูล' + (h.days !== a.days ? ' (หมวก ' + n(h.days) + ' วัน)' : '') + (sc ? ' · ' + sc : '') + cmp('รถเข้า', CMP.gate(R, 'cars'), 'คัน/วัน') + cmp('ผู้ไม่สวมหมวก', CMP.gate(R, 'helmet'), 'ราย/วัน') }); } }
   const aw = X.anywheel;      // รอบ 14.3
   if (aw && aw.monthly && aw.monthly.length) { const rr = aw.monthly.filter((r) => inR(r.month)), last = aw.monthly[aw.monthly.length - 1];
     pts.push({ topic: 'anywheel', text: rr.length ? 'Anywheel ' + label + (rr.length < span ? ' (มีข้อมูลเฉพาะ ' + rr.map((r) => mTh(r.month)).join(', ') + ')' : '') + ': ใช้งาน ' + n(sum(rr, (r) => r.trips)) + ' ครั้ง · ระยะทาง ' + n(Math.round(sum(rr, (r) => r.km))) + ' กม.' : 'Anywheel ' + label + ': ยังไม่มีข้อมูลในต้นทาง — ข้อมูลล่าสุดคือ ' + mTh(last.month) + ' (' + n(last.trips) + ' ครั้ง)' }); }

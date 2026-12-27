@@ -5,6 +5,11 @@
  * ค่าที่จำในเครื่อง (localStorage): โหมด Sidebar, หมวดที่ซ่อน, โหมดสี — ไม่มีข้อมูลส่วนบุคคล */
 (function () {
   'use strict';
+  var MX = window.HUB_METRICS;      /* assets/metrics.js — กติกาตัวชี้วัดชุดเดียวกับผู้ช่วย AI (โหลดก่อนไฟล์นี้) */
+  var BOOT = window.HUB_BOOT;       /* index.html — หน้ารอ/หน้าแจ้งว่าไปต่อไม่ได้ (รอบ 15.6) */
+  /* รอบ 15.6: ขาดค่าตั้งหรือกติกาตัวชี้วัด → หยุดที่หน้าแจ้ง */
+  if (!window.HUB_CONFIG || !MX) BOOT.broken('โหลดไฟล์ของหน้าเว็บไม่ครบ');
+  if (BOOT.bad()) return;
   var CFG = window.HUB_CONFIG || {};
   var SYS_NAME = 'ระบบงานจราจรและความปลอดภัย มหาวิทยาลัยมหิดล';
   var TH_M = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
@@ -95,7 +100,7 @@
   }
   /* จำนวนตามสถานะ: ชุดสถานะอ่านครบแล้วแต่ไม่มีสถานะนั้น = 0 · ไม่มีชุดสถานะเลย (อ่านไม่ได้/รูปแบบผิด) = “ยังยืนยันไม่ได้” — ไม่ปล่อย undefined ออกหน้า */
   function stCount(map, k) { return map && typeof map === 'object' ? num(map[k] || 0) : 'ยังยืนยันไม่ได้'; }
-  function num(x, d) { if (x == null || isNaN(x)) return '–'; return Number(x).toLocaleString('th-TH', d != null ? { minimumFractionDigits: d, maximumFractionDigits: d } : undefined); }
+  var NF = {}; function num(x, d) { if (x == null || isNaN(x)) return '–'; var k = d != null ? String(d) : ''; return (NF[k] || (NF[k] = new Intl.NumberFormat('th-TH', d != null ? { minimumFractionDigits: d, maximumFractionDigits: d } : undefined))).format(Number(x)); }
   function mLabel(m) { var p = m.split('-'); return TH_M[+p[1] - 1] + ' ' + String(+p[0] + 543).slice(2); }
   function mFull(m) { var p = m.split('-'); return TH_MF[+p[1] - 1] + ' ' + (+p[0] + 543); }
   function dLabel(s) {
@@ -112,10 +117,34 @@
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
 
   /* ---------- data ---------- */
-  function getJson(u) { return fetch(u, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(u + ' → HTTP ' + r.status); return r.json(); }); }
+  /* รอบ 15.6: เวลารอสูงสุดต่อขั้นตอน (มิลลิวินาที) นับจนอ่านเนื้อหาครบ — เหตุผลของแต่ละค่าอยู่ใน docs/รอบ15_6_การเข้าระบบและตรวจรับ.md
+   * me/logout: บริการอ่านฐานข้อมูลครั้งเดียว · login/data: บริการรอแหล่งต้นทางเองได้ถึง 25–30 วินาที หน้าเว็บจึงต้องรอนานกว่านั้น · extra: รอเพิ่มหลังไฟล์จำเป็นครบแล้ว */
+  var LIMIT = { me: 12e3, logout: 12e3, login: 32e3, data: 45e3, file: 20e3, extra: 3e3 };
+  /* เกินเวลา = ยกเลิกคำขอจริง คำตอบ (และคุกกี้) ที่มาทีหลังจึงไม่มีผลกับหน้าที่แสดงอยู่ */
+  function timed(ms, run) {
+    var ctl = window.AbortController ? new AbortController() : null, tm, late = new Promise(function (ok, no) { tm = setTimeout(function () { no({ code: 'timeout' }); if (ctl) ctl.abort(); }, ms); });
+    var end = function () { clearTimeout(tm); }, p = Promise.race([run(ctl ? ctl.signal : undefined), late]); p.then(end, end); return p;
+  }
+  function getJson(u, good) {
+    return timed(LIMIT.file, function (sig) { return fetch(u, { cache: 'no-store', signal: sig }).then(function (r) { if (!r.ok) throw { code: 'http ' + r.status }; return r.text(); }); }).then(function (t) {
+      var j; try { j = JSON.parse(t); } catch (e) { throw { code: 'format' }; } if (good && !good(j)) throw { code: 'format' }; return j;
+    }).catch(function (e) { throw { code: e && e.code && typeof e.code === 'string' ? e.code : 'net', message: 'อ่าน ' + u + ' ไม่สำเร็จ' }; });
+  }
+  /* ไฟล์เริ่มต้น: stats.json กับ systems.json จำเป็น (ไม่มีแล้ววาดหน้าไม่ได้) · extra.json เป็นข้อมูลเสริม หน้าเว็บทำงานต่อได้โดยไม่มี จึงไม่ให้กันการเปิดระบบ
+   * ไฟล์ที่ได้แล้วเก็บไว้ใน got — กดลองใหม่จึงอ่านเฉพาะไฟล์ที่ยังขาด */
+  var FILES = { stats: ['data/stats.json', 'ไฟล์สถิติรวม', function (j) { return !!(j && j.modules && typeof j.modules === 'object'); }], systems: ['data/systems.json', 'ไฟล์บัญชีระบบ', function (j) { return !!(j && Array.isArray(j.categories)); }],
+    extra: ['data/extra.json', 'ไฟล์ข้อมูลเสริม', function (j) { return !!(j && typeof j === 'object' && !Array.isArray(j)); }] }, got = {};
+  function file(k) { return got[k] ? Promise.resolve(got[k]) : getJson(FILES[k][0], FILES[k][2]).then(function (j) { got[k] = j; return j; }, function (e) { e.file = FILES[k][1]; throw e; }); }
   function load() {
-    var base = window.__HUB_DATA__ ? Promise.resolve(window.__HUB_DATA__)
-      : Promise.all([getJson('data/stats.json'), getJson('data/systems.json'), getJson('data/extra.json').catch(function () { return null; })]).then(function (a) { return { stats: a[0], systems: a[1], extra: a[2] }; });
+    var base = window.__HUB_DATA__ ? Promise.resolve(window.__HUB_DATA__) : (function () {
+      extraMiss = ''; var need = Promise.all([file('stats'), file('systems')]), ex = file('extra').catch(function (e) { extraMiss = e.code; return null; });
+      return need.then(function (a) {
+        return Promise.race([ex, new Promise(function (ok) { setTimeout(ok, LIMIT.extra); })]).then(function (x) {
+          if (!x) { extraMiss = extraMiss || 'wait'; ex.then(function (y) { if (y) extraLate(y); else extraNote(); }); }
+          return { stats: a[0], systems: a[1], extra: x || {} };      /* ขาดข้อมูลเสริม = ชุดว่าง (เดิมเป็น null ทำให้ข้อมูลสดเขียนลงไม่ได้ การ์ดอุบัติเหตุ/ของหายหายไป) */
+        });
+      });
+    })();
     return base.then(function (d) {
       if (!CFG.statsApiUrl) return d;
       return getJson(CFG.statsApiUrl).then(function (live) {
@@ -123,6 +152,19 @@
         return d;
       }).catch(function (e) { showBanner('เชื่อมต่อ Stats API ไม่ได้ (' + e.message + ') — แสดงข้อมูลจากไฟล์สถิติรวมล่าสุดแทน'); return d; });
     });
+  }
+  /* ข้อมูลเสริมยังไม่มา: บอกใต้แถบบนทุกหน้าว่าส่วนใดยังขาด (ไม่ให้เข้าใจว่า “ไม่มีข้อมูล”) · ได้ไฟล์แล้วเริ่มอ่านชุดใหม่ทั้งหน้าเพื่อไม่ให้ค่าเก่ากับใหม่ปนกัน */
+  var extraMiss = '';
+  function extraNote() {
+    var n = $('extraNote'); if (!extraMiss) { if (n) n.remove(); return; }
+    if (!n) { n = el('div', { class: 'banner', id: 'extraNote', role: 'status' }); $('banner').parentNode.insertBefore(n, $('banner').nextSibling); } n.textContent = '';
+    var wait = extraMiss === 'wait'; n.appendChild(el('span', { text: (wait ? 'กำลังโหลดข้อมูลเสริม…' : 'โหลดข้อมูลเสริมไม่สำเร็จ') + ' ส่วนที่ใช้ข้อมูลนี้ยังไม่แสดง เช่น ตารางเวร รถราง Anywheel และแผนกำลังพล รปภ. ' }));
+    if (!wait) n.appendChild(el('button', { type: 'button', class: 'btn-ghost banner-retry', text: 'โหลดข้อมูลเสริมอีกครั้ง', onclick: function () { extraMiss = 'wait'; extraNote(); file('extra').then(extraLate, function (e) { extraMiss = e.code; extraNote(); }); } }));
+  }
+  function extraLate(x) {
+    if (!extraMiss || !DATA) return; extraMiss = ''; extraNote();
+    liveReset(); live.base = null; DATA.extra = x; collectMonths(); renderStamp(); if (AUTH.on && !AUTH.user) return;      /* ไม่เปลี่ยน authGen: ยังเป็นรอบ Login เดิม คำตอบที่ค้างอยู่ใช้ต่อได้ */
+    if (uiBusy()) live.pending = true; else route(true); liveRefresh();
   }
   function showBanner(t) { var b = $('banner'); b.textContent = t; b.hidden = false; }
 
@@ -235,14 +277,52 @@
   function currentPage() { var h = hashParts()[0]; h = ALIAS[h] || h; return PAGES[h] ? h : 'dashboard'; }
   function go(page) { if (currentPage() === page) route(true); else location.hash = '#' + page; }
   var routeN = 0;
+  /* รอบ 15: ลิงก์ที่มีช่วงวันที่ (#gate?from=YYYY-MM-DD&to=…) ตั้งตัวกรองเดือนของหน้ารายละเอียดให้ตรงกับช่วงที่มา — ใช้ครั้งเดียวต่อการเปิดลิงก์ ผู้ใช้เปลี่ยนตัวกรองต่อได้
+   * เดือนที่ยังไม่มีในตัวเลือก (ข้อมูลสดยังมาไม่ถึง) จำไว้ใน state.want แล้วตั้งให้เมื่อ collectMonths พบเดือนนั้น */
+  function linkRange() {
+    var q = hashQuery(), rx = /^\d{4}-\d{2}-\d{2}$/; if (!rx.test(q.from || '') || !rx.test(q.to || '') || q.from > q.to) { if (!state.rerender) state.want = null; return; }
+    if (state.rerender && state.linkHash === location.hash) return; state.linkHash = location.hash; state.linkOff = null; state.want = { from: q.from.slice(0, 7), to: q.to.slice(0, 7) }; wantApply(); state.rerender = false;
+  }
+  function wantApply() {
+    var w = state.want, s = state.scopes || (state.scopes = {}); if (!w) return; var a = MONTHS.filter(function (m) { return m >= w.from && m <= w.to; });
+    if (a.length) { s.all = { from: a[0], to: a[a.length - 1] }; if (state.scopeKey === 'all') { state.from = s.all.from; state.to = s.all.to; } } if (MONTHS.indexOf(w.to) >= 0) state.want = null;
+  }
+  /* รอบ 15.3: ช่วงที่ส่งมากับลิงก์ละเอียดถึงวัน (การ์ดหน้าหลัก · ปุ่ม “ดูต่อ” ของผู้ช่วย AI) → โครงเดียวกับ xRange
+   * null = ไม่มีช่วง หรือผู้ใช้เปลี่ยนตัวเลือกเดือนของหน้านี้แล้ว จึงใช้ตัวเลือกเดือนแทน */
+  function linkR() {
+    var q = hashQuery(), rx = /^\d{4}-\d{2}-\d{2}$/, t = todayStr(), a = q.from || '', b = q.to || '', ms = [], m; if (currentPage() === 'dashboard' || !rx.test(a) || !rx.test(b) || a > b || a > t || state.linkOff === location.hash) return null;
+    b = minS(b, t); for (m = a.slice(0, 7); m <= b.slice(0, 7); m = shiftYM(m, 1)) ms.push(m);
+    var one = a === b, whole = !one && a.slice(8) === '01' && (isEOM(b) || b === t), cm = t.slice(0, 7), k = one ? 'today' : q.cmp === 'year' ? 'year' : whole && ms.length === 1 && ms[0] === cm ? 'month' : whole && ms.length === 1 && ms[0] === shiftYM(cm, -1) ? 'last' : 'custom';
+    return { kind: k, from: a, to: b, months: ms, n: one ? 0 : k === 'year' ? 12 : ms.length, full: b < t, whole: whole, label: ({ today: a === t ? 'วันนี้ ' : '', month: 'เดือนนี้ ', last: 'เดือนก่อน ', year: 'ปีนี้ ' }[k] || '') + dRange(a, b) };
+  }
+  /* หน้าปลายทางของการ์ด: บนสุดแสดงตัวเลขชุดเดียวกับการ์ดที่กดมา แล้วบอกว่าส่วนที่เหลือของหน้าเป็นช่วงใด (การ์ดและกราฟของหน้านั้นเป็นรายเดือน · รายการกรองตามวันได้) */
+  var LINK_CARDS = { traffic: ['acc'], gate: ['helmet', 'cars'], lostfound: ['lost'], cctv: ['cctv'] }, LINK_LIST = { traffic: 'รายละเอียดรายงานเหตุการณ์ (ตัวเลข รายการ แผนที่)', lostfound: 'รายการแจ้งของหาย / เก็บของได้' }, LINK_NONE = { gate: 'ค่าของแต่ละวันดูได้ที่กราฟรายวัน', cctv: 'หน้านี้ไม่มีรายการแยกรายวัน' }, xl = null;
+  function linkNote(page) {
+    xl = null; var q = hashQuery(); if (page === 'dashboard' || !q.from || !q.to) return null; var R = linkR(), back = el('a', { href: dashHash(), text: '← กลับหน้าหลัก' });
+    return el('p', { class: 'x-back' }, [back, el('span', { text: R ? 'ช่วงที่เลือก: ' + R.label : 'แสดงตามช่วงเดือนที่เลือกในหน้านี้: ' + rangeText() })]);
+  }
+  function linkPanel(page) {
+    var R = linkR(), ks = LINK_CARDS[page]; if (!R || !ks) return null; var got = MONTHS.some(function (m) { return R.months.indexOf(m) >= 0; }), rest = rangeText(), out = document.createDocumentFragment();
+    if (!R.whole || page !== 'gate') {      /* หน้ารถเข้ามีตารางเทียบของช่วงเดียวกันอยู่แล้ว จึงแสดงการ์ดเฉพาะช่วงที่ไม่เต็มเดือน */
+      xl = { R: R, ks: ks, key: '', n: el('div', { class: 'xks-l' + (ks.length === 1 ? ' one' : '') }) }; linkPaint();
+      out.appendChild(el('section', { class: 'sec x-lk', 'aria-label': 'ช่วงที่เลือก' }, [el('div', { class: 'sec-h' }, [el('h2', { text: R.label }), el('span', { class: 'note', text: 'ตัวเลขชุดเดียวกับหน้าหลัก' })]), xl.n]));
+    }
+    out.appendChild(el('p', { class: 'x-scope' }, !got ? ['หน้านี้ยังไม่มีข้อมูลของช่วงนี้ ', el('b', { text: 'ตัวเลขด้านล่างเป็นช่วง ' + rest })] : R.whole ? ['ตัวเลขและกราฟด้านล่างเป็นช่วงเดียวกัน ยกเว้นส่วนที่ระบุช่วงไว้เอง']
+      : [el('b', { text: 'การ์ดและกราฟด้านล่างเป็นยอดสะสมรายเดือน ' + rest }), LINK_LIST[page] ? ' · ' + LINK_LIST[page] + ' กรองเฉพาะ ' + dRange(R.from, R.to) + ' แล้ว' : ' · ' + LINK_NONE[page]]));
+    return out;
+  }
+  function linkPaint() {
+    if (!xl) return; var ms = xAll(xl.R).filter(function (m) { return xl.ks.indexOf(m.k) >= 0; }), k = blkKey(ms); if (k === xl.key) return;
+    xl.key = k; xl.n.textContent = ''; ms.forEach(function (m, i) { m.href = ''; xl.n.appendChild(xCard(m, i, true)); });
+  }
   function route(first) {
     if (AUTH.on && !AUTH.user) return;          /* ยังไม่ผ่าน Login กลาง: ไม่วาดหน้าและไม่เรียกข้อมูลใด ๆ */
     var page = currentPage(), grp = PAGE_GROUP[page]; routeN++; state.renderDay = todayStr();
     state.rerender = state.curPage === page; state.curPage = page;
-    if (MONTHS.length && page !== 'dashboard' && page !== 'report-monthly') scopeRange('all', { from: MONTHS[0], to: MONTHS[MONTHS.length - 1] });
+    if (MONTHS.length && page !== 'dashboard' && page !== 'report-monthly') { linkRange(); scopeRange('all', { from: MONTHS[0], to: MONTHS[MONTHS.length - 1] }); }
     if (!first || !Object.keys(openGroups).length) openGroups = {};     // เปลี่ยนหน้า = เปิดเฉพาะหมวดของหน้าปัจจุบัน (เมนูไม่ยาวเกิน)
     if (grp) openGroups[grp.group] = true;
-    buildNav(); markActive(); tipHide();
+    buildNav(); markActive(); tipHide(); liveNoteDraw();
     var crumb = $('crumb'); crumb.textContent = '';
     if (grp) crumb.appendChild(el('span', { class: 'crumb-g', text: grp.label + ' › ' + (PAGE_PARENT[page] ? PAGE_PARENT[page].label.replace(/\s*\(ล่าสุด\)$/, '') + ' › ' : '') }));
     crumb.appendChild(document.createTextNode(PAGE_TITLE[page] || ''));
@@ -250,11 +330,14 @@
     var view = $('view'), keepY = state.rerender && first === true ? window.pageYOffset : null; dropObs(); if (!state.rerender) { state.folds = {}; state.pageSeq = (state.pageSeq || 0) + 1; }
     view.textContent = '';
     try { PAGES[page](view, page); var tb = grp && !view.querySelector('.tabs') ? tabsOf(grp.group, page) : null, ph = view.querySelector('.ph'); if (tb && ph) ph.parentNode.insertBefore(tb, ph.nextSibling); } catch (e) { view.appendChild(el('div', { class: 'card box' }, [el('strong', { text: 'แสดงหน้านี้ไม่สำเร็จ' }), el('p', { text: String(e && e.message || e) })])); if (window.console) console.error(e); }
-    try { layoutCtl(view); } catch (e2) {}
-    var anc = hashParts()[1], target = anc ? $('sec-' + anc) : null;
-    if (target) setTimeout(function () { target.scrollIntoView(); }, 80);
-    else if (!first) { window.scrollTo(0, 0); view.focus({ preventScroll: true }); }
-    else if (keepY != null && keepY > 0) { window.scrollTo(0, keepY); setTimeout(function () { if (Math.abs(window.pageYOffset - keepY) > 4) window.scrollTo(0, keepY); }, 60); }   /* วาดซ้ำหน้าเดิม (ข้อมูลสดมาใหม่/เปลี่ยนตัวเลือก): คงตำแหน่งเลื่อน */
+    try { layoutCtl(view); var ln = linkNote(page), lp = view.querySelector('.ph'); if (ln && lp) { lp.parentNode.insertBefore(ln, lp); var lk = linkPanel(page), nx = lp.nextSibling; while (nx && nx.classList && (nx.classList.contains('tabs') || nx.classList.contains('layout-ctl'))) nx = nx.nextSibling; if (lk) lp.parentNode.insertBefore(lk, nx); } } catch (e2) { if (window.console) console.error(e2); } if (chat.sync) chat.sync();
+    if (page !== 'dashboard') liveMore(); var back = dashReturn(page);
+    /* รอบ 15.3: ข้อมูลสดมาถึงทันทีหลังเปิดลิงก์ (วาดซ้ำภายใน 1.5 วินาทีแรก หรือหมวดเพิ่งปรากฏ) ยังเลื่อนไปที่หมวดนั้น · หลังจากนั้นวาดซ้ำไม่ดึงผู้ใช้กลับ */
+    var anc = hashParts()[1]; if (!state.rerender || (state.anc || {}).h !== location.hash) state.anc = { h: location.hash, t: 0 }; var an = state.anc || {}, target = anc && an.h === location.hash && (!an.t || performance.now() - an.t < 1500) ? $('sec-' + anc) : null; if (target && !an.t) an.t = performance.now();
+    if (target) setTimeout(function () { var n = $('sec-' + anc); if (n) n.scrollIntoView(); }, 80);
+    else if (!first && back) { var sy = function () { jumpY(back.y); }, bn = back.fk ? byFk(view, back.fk) : null; (bn || view).focus({ preventScroll: true }); sy(); setTimeout(function () { if (Math.abs(window.pageYOffset - back.y) > 4) sy(); }, 60); }
+    else if (!first) { jumpY(0); view.focus({ preventScroll: true }); }
+    else if (keepY != null && keepY > 0) { jumpY(keepY); setTimeout(function () { if (Math.abs(window.pageYOffset - keepY) > 4) jumpY(keepY); }, 60); }   /* วาดซ้ำหน้าเดิม (ข้อมูลสดมาใหม่/เปลี่ยนตัวเลือก): คงตำแหน่งเลื่อน */
   }
 
   /* รอบ 12 — การจัดวางกราฟบนหน้า (คนละเรื่องกับรูปแบบกราฟ): ตารางการ์ด / เรียงลงแนวตั้งเต็มความกว้าง · จำค่าในเครื่อง · จอแคบเรียงลงอยู่แล้วจึงไม่แสดงตัวเลือก */
@@ -262,8 +345,8 @@
   function applyChartLayout() { document.body.classList.toggle('charts-stack', chartLayout() === 'stack'); }
   function layoutCtl(view) {
     applyChartLayout();
-    if (view.querySelectorAll('.grid2 > .chart, .trends > .trend').length < 2) return;
-    var host = view.querySelector('.ph, .dash-head'); if (!host) return;
+    if (view.querySelectorAll('.grid2 > .chart, .trends > .trend').length < 2 || view.querySelector('.layout-ctl')) return;
+    var host = view.querySelector('.ph, .dash-head, .sec-h'); if (!host) return;
     var cur = chartLayout(), mk = function (v, t) { return el('button', { type: 'button', 'aria-pressed': String(cur === v), text: t, onclick: function () { store('hub.chartLayout', v); route(true); } }); };
     host.parentNode.insertBefore(el('div', { class: 'layout-ctl', role: 'group', 'aria-label': 'การจัดวางกราฟ' }, [el('span', { text: 'จัดวางกราฟ' }), mk('grid', 'ตารางการ์ด'), mk('stack', 'เรียงลงแนวตั้ง')]), host.nextSibling);
   }
@@ -287,10 +370,10 @@
     var f = el('select', { 'aria-label': 'เดือนเริ่มต้น' }), t = el('select', { 'aria-label': 'เดือนสิ้นสุด' });
     [f, t].forEach(function (s) { MONTHS.forEach(function (m) { s.appendChild(el('option', { value: m, text: mLabel(m) })); }); });
     f.value = state.from; t.value = state.to;
-    function ch() { state.from = f.value; state.to = t.value; if (state.from > state.to) state.to = state.from; route(true); }
+    function ch() { state.want = null; state.linkOff = location.hash; state.from = f.value; state.to = t.value; if (state.from > state.to) state.to = state.from; state.ownRange = true; route(true); }
     f.onchange = ch; t.onchange = ch;
     return el('div', { class: 'ctrls' }, [ic('calendar'), el('label', { text: 'ช่วงเดือน' }), f, el('span', { text: 'ถึง' }), t,
-      el('button', { type: 'button', class: 'btn-ghost', text: 'ทั้งหมด', onclick: function () { state.from = MONTHS[0]; state.to = MONTHS[MONTHS.length - 1]; route(true); } })]);
+      el('button', { type: 'button', class: 'btn-ghost', text: 'ทั้งหมด', onclick: function () { state.want = null; state.linkOff = location.hash; state.from = MONTHS[0]; state.to = MONTHS[MONTHS.length - 1]; route(true); } })]);
   }
   function kpi(o) {
     var b = [el('div', { class: 'kpi-top' }, [o.icon ? ic(o.icon, 18) : null, el('span', { text: o.label })])];
@@ -324,7 +407,13 @@
     rows.forEach(function (r) { var x = el('tr'); r.forEach(function (c, i) { x.appendChild(el('td', { class: (opts.num || []).indexOf(i) >= 0 ? 'num' : null }, [c == null ? '–' : (c.nodeType ? c : String(c))])); }); tb.appendChild(x); });
     t.appendChild(tb);
     if (opts.foot) { var f = el('tr'); opts.foot.forEach(function (c, i) { f.appendChild(el('td', { class: (opts.num || []).indexOf(i) >= 0 ? 'num' : null, text: c == null ? '' : String(c) })); }); t.appendChild(el('tfoot', {}, [f])); }
-    return el('div', { class: 'tbl-wrap' }, [t]);
+    return tblKeys(el('div', { class: 'tbl-wrap' + (opts.cls ? ' ' + opts.cls : '') }, [t]));
+  }
+  /* รอบ 15.2: ตารางที่กว้างเกินจอเลื่อนด้วยแป้นพิมพ์ได้ (เป็นจุดโฟกัสเฉพาะตอนที่ล้น) */
+  function tblKeys(w) {
+    if (!window.ResizeObserver) return w; var ro = new ResizeObserver(function () { if (w.isConnected) w.__seen = true; var o = w.scrollWidth > w.clientWidth + 1; if (o === w.hasAttribute('tabindex')) return;
+      if (o) { w.setAttribute('tabindex', '0'); w.setAttribute('role', 'group'); w.setAttribute('aria-label', 'ตาราง เลื่อนแนวนอนได้'); } else ['tabindex', 'role', 'aria-label'].forEach(function (a) { w.removeAttribute(a); }); });
+    ro.observe(w); trackObs(ro, w); return w;
   }
 
   /* ---------- กราฟ Interactive (SVG ในหน้า ไม่ใช้ไลบรารีภายนอก) ----------
@@ -376,7 +465,8 @@
   function disposeIn(root) { if (root) untrack(function (o) { return o.node && root.contains(o.node); }); }
   function responsive(draw) {
     var box = el('div', { class: 'chart-box' }), last = 0;
-    function run() { if (box.isConnected) box.__seen = true; var w = Math.round(box.clientWidth); if (!w || w === last) return; last = w; box.textContent = ''; draw(box, w); }
+    function run() { if (box.isConnected) box.__seen = true; var w = Math.round(box.clientWidth); if (!w || w === last) return; last = w; var f = box.contains(document.activeElement); box.textContent = ''; draw(box, w); if (f) { var n = box.querySelector('[tabindex="0"]'); if (n) n.focus({ preventScroll: true }); } }
+    box.__run = run;      /* รอบ 15.4: วาดใหม่ในที่เดิมได้ทันที ไม่รอเฟรมถัดไป (หน้าไม่ยุบ focus ไม่หลุด) */
     if (window.ResizeObserver) { var ro = new ResizeObserver(run); ro.observe(box); trackObs(ro, box); } else { window.addEventListener('resize', run); trackObs({ disconnect: function () { window.removeEventListener('resize', run); } }, box); }
     (window.requestAnimationFrame || setTimeout)(run);
     return box;
@@ -433,13 +523,14 @@
         bn.onclick = function () { hidden[i] = !hidden[i]; bn.setAttribute('aria-pressed', String(!hidden[i])); draw(); }; return bn; })));
       wrap.appendChild(note);
     }
+    if (opt.miss && cols.some(function (_, i) { return series.every(function (s) { return s.values[i] == null; }); })) wrap.appendChild(el('div', { class: 'xg-l' }, [el('span', { class: 'k-m' }, [el('i'), 'ไม่มีข้อมูล (ไม่ใช่ 0)'])]));
     draw();
     return wrap;
   }
   function sumTxt(t, any, miss, what, unit) { return !any ? 'ไม่มีข้อมูล' : num(t) + (unit || '') + (miss ? ' (ไม่ครบ: ขาด ' + miss + ' ' + what + ')' : ''); }
   function chartTable(cols, series, opt) {
     var multi = series.length > 1, head = [opt.cat ? 'หมวด' : 'ช่วงเวลา'].concat(series.map(function (s) { return s.name; }), multi ? ['รวม'] : []), nums = head.map(function (_, i) { return i; }).slice(1);
-    var rows = cols.map(function (c, i) { var t = 0, any = false, miss = 0, r = [c.full || c.label]; series.forEach(function (s) { var v = s.values[i]; if (v != null) { any = true; t += v; } else miss++; r.push(v == null ? 'ไม่มีข้อมูล' : num(v)); }); if (multi) r.push(sumTxt(t, any, miss, 'ชุด')); return r; });
+    var rows = cols.map(function (c, i) { var t = 0, any = false, miss = 0, r = [(c.full || c.label) + (c.note ? ' (' + c.note + ')' : '')]; series.forEach(function (s) { var v = s.values[i]; if (v != null) { any = true; t += v; } else miss++; r.push(v == null ? 'ไม่มีข้อมูล' : num(v)); }); if (multi) r.push(sumTxt(t, any, miss, 'ชุด')); return r; });
     /* รอบ 13: แยก “ไม่มีข้อมูลทั้งหมด” (ไม่ใช่ 0) · “มีข้อมูลยืนยันเป็น 0” · “มีข้อมูลบางช่วง” (บอกจำนวนช่วงที่ขาด) */
     var tot = ['รวมทั้งช่วง'], grand = 0, gAny = false, gMiss = 0; series.forEach(function (s) { var t = 0, any = false, miss = 0; cols.forEach(function (_, i) { var v = s.values[i]; if (v == null) miss++; else { any = true; t += v; } }); grand += t; gAny = gAny || any; gMiss += miss; tot.push(sumTxt(t, any, miss, 'ช่วง')); });
     if (multi) tot.push(sumTxt(grand, gAny, gMiss, 'ค่า'));
@@ -462,8 +553,10 @@
       cols.forEach(function (c, i) {
         var x = L + bw * i + (bw - w) / 2, acc = 0;
         var g = svg('g', { class: 'col' + (opt.sel === i ? ' sel' : ''), tabindex: i === 0 ? '0' : '-1', role: 'img',
-          'aria-label': c.full + ': ' + series.map(function (s) { var v = V(s, i); return s.name + ' ' + (v == null ? 'ไม่มีข้อมูล' : num(v)); }).join(', ') + (n > 1 ? ', รวม ' + totTxt(i) : V(series[0], i) == null ? '' : unit) });
+          'aria-label': c.full + ': ' + series.map(function (s) { var v = V(s, i); return s.name + ' ' + (v == null ? 'ไม่มีข้อมูล' : num(v)); }).join(', ') + (n > 1 ? ', รวม ' + totTxt(i) : V(series[0], i) == null ? '' : unit) + (c.note ? ', ' + c.note : '') });
         g.appendChild(svg('rect', { class: 'hit', x: L + bw * i, y: T - 16, width: bw, height: ph + 16 + B, rx: 6 }));
+        if (opt.miss && miss[i] === n) g.appendChild(svg('rect', { class: 'xg-miss', x: x, y: T + 6, width: w, height: ph - 6, rx: 3 }));      /* รอบ 15.2: ไม่มีข้อมูล ≠ 0 */
+        else if (opt.miss && !totals[i]) { g.appendChild(svg('rect', { class: 'xg-zero', x: x, y: T + ph - 2, width: w, height: 2 })); g.appendChild(svg('text', { class: 'vl', x: x + w / 2, y: T + ph - 6, 'text-anchor': 'middle', text: '0' })); }      /* รอบ 15.4: บันทึก 0 = เห็นเลข 0 */
         series.forEach(function (s, k) {
           var val = s.values[i] || 0; if (!val) return;
           if (grouped) { g.appendChild(svg('rect', { x: x + gw * k + (gw > 6 ? 0.75 : 0), y: T + ph - ph * val / top, width: Math.max(gw - (gw > 6 ? 1.5 : 0), 2), height: Math.max(ph * val / top, 1), rx: Math.min(2.5, gw / 3), fill: s.color }));
@@ -473,7 +566,7 @@
         if (showTotals && totals[i]) g.appendChild(svg('text', { class: 'vl', x: x + w / 2, y: T + ph - ph * totals[i] / top - 5, 'text-anchor': 'middle', text: compact(totals[i]) }));
         if (i % every === 0) g.appendChild(svg('text', { class: 'ax', x: x + w / 2, y: H - 9, 'text-anchor': 'middle', text: c.label }));
         bindTip(g, function () {
-          return tipNodes(c.full, series.map(function (s) { return { name: s.name, color: s.color, value: TV(s, i) }; }),
+          return tipNodes(c.full + (c.note ? ' — ' + c.note : ''), series.map(function (s) { return { name: s.name, color: s.color, value: TV(s, i) }; }),
             { total: n > 1 ? totTxt(i) : null, hint: opt.onPick ? (opt.pickHint || 'คลิกเพื่อดูรายละเอียดของเดือนนี้') : null });
         }, opt.onPick ? function () { opt.onPick(i, c); } : null);
         root.appendChild(g);
@@ -554,7 +647,7 @@
     var m = mod(key); if (!m) return [];
     switch (key) {
       case 'incidents': var t = {}; m.byType.forEach(function (r) { t[r.type] = r.count; }); return [[m.total, 'เหตุการณ์ทั้งหมด'], [t[V], 'อุบัติเหตุยานพาหนะ'], [t[G], 'อุบัติเหตุทั่วไป'], [t[P], 'รับส่งผู้ป่วย']];
-      case 'gate': return [[m.totals.cars, 'รถยนต์'], [m.totals.motorcycles, 'รถจักรยานยนต์'], [m.totals.noHelmet, 'ไม่สวมหมวกนิรภัย'], [m.days, 'วันที่มีข้อมูล']];
+      case 'gate': return ['c', 'm', 'h'].map(function (k, i) { return [MX.gateSum(m.daily, k).total, ['รถยนต์', 'รถจักรยานยนต์', 'ไม่สวมหมวกนิรภัย'][i]]; }).concat([[m.days, 'วันที่มีข้อมูล']]);
       case 'lostfound': return [[m.byType['สิ่งของสูญหาย'], 'แจ้งของหาย'], [m.byType['พบสิ่งของ'], 'เก็บของได้'], [m.returned, 'รับของคืนแล้ว'], [m.byStatus['เจ้าของยังไม่มารับคืน'], 'รอเจ้าของมารับ']];
       case 'cctv': return [[m.total, 'คำขอทั้งหมด'], [m.byStatus['ปิดเคส'], 'ปิดเคสแล้ว'], [m.footage['พบภาพ'], 'พบภาพ'], [m.footage['ไม่พบภาพ'], 'ไม่พบภาพ']];
       case 'borrow': return [[m.borrowRequests, 'คำขอยืมอุปกรณ์'], [m.returnByStatus['รอยืนยัน'], 'แจ้งคืน รอยืนยัน'], [m.golfCartBookings, 'จองรถกอล์ฟ'], [m.inventory.items, 'ชนิดอุปกรณ์']];
@@ -610,7 +703,8 @@
    * หน้า “รายงานประจำเดือน” (#report-monthly) ใช้รายงานชุดเดียวกัน เพิ่มปุ่มเลือกเดือน
    * ==================================================================== */
   function latestMonthOf(list) { return list && list.length ? list[list.length - 1] : null; }
-  function pickMonth(page) { return function (i, c) { if (c.month) { (state.scopes || (state.scopes = {}))[page === 'report-monthly' ? 'report' : 'all'] = { from: c.month, to: c.month }; } go(page); }; }
+  function pickMonth(page) { return function (i, c) { if (c.month) { (state.scopes || (state.scopes = {}))[page === 'report-monthly' ? 'report' : 'all'] = { from: c.month, to: c.month }; }
+    if (c.month && LINK_CARDS[page] && currentPage() !== page) location.hash = '#' + page + '?from=' + c.month + '-01&to=' + minS(c.month + '-' + pad2(monthEnd(c.month)), todayStr()); else go(page); }; }      /* รอบ 15.4: หน้าที่รองรับช่วงได้ลิงก์พร้อมช่วงของแท่งที่กด — โหลดหน้าใหม่หรือกดกลับแล้วยังเป็นเดือนเดิม */
   function mCols(rows) { return rows.map(function (r) { return { label: mLabel(r.month), full: mFull(r.month), month: r.month }; }); }
   function tiles(list) {
     return el('div', { class: 'tiles' }, list.filter(Boolean).map(function (t) {
@@ -623,7 +717,10 @@
       o.note ? el('span', { class: 'note', text: o.note }) : null, o.tag ? el('span', { class: 'tag warn', text: o.tag }) : null,
       o.more ? el('a', { class: 'more', href: '#' + o.more, 'aria-label': (o.moreLabel || 'ดูรายละเอียด') + ' ' + title, text: (o.moreLabel || 'ดูรายละเอียด') + ' →' }) : null])].concat((kids || []).filter(Boolean)));
   }
-  function jumpTo(id) { var n = $('sec-' + id); if (!n) return; try { history.replaceState(null, '', '#' + currentPage() + '/' + id); } catch (e) {} n.scrollIntoView(); }
+  /* รอบ 15.4: เปลี่ยนหน้า กลับที่เดิม หรือวาดซ้ำ = ไปถึงตำแหน่งทันที (หน้าเว็บตั้ง scroll-behavior: smooth ไว้ คำสั่งเดิมจึงเลื่อนให้เห็นทุกครั้งที่เปิดหน้า) · ลิงก์ในหน้าเดียวกันยังเลื่อนนุ่มตามเดิม */
+  var pageY = 0; window.addEventListener('scroll', function () { pageY = window.pageYOffset; }, { passive: true });      /* จำจากเหตุการณ์เลื่อน เพราะอ่านตำแหน่งระหว่างวาดบังคับให้จัดหน้าใหม่ก่อนเวลา */
+  function jumpY(y) { pageY = y; try { window.scrollTo({ top: y, behavior: 'instant' }); } catch (e) { window.scrollTo(0, y); } }
+  function jumpTo(id) { var n = $('sec-' + id); if (!n) return; try { history.replaceState(history.state, '', '#' + currentPage() + '/' + id); state.anc = { h: location.hash, t: performance.now() - 9e3 }; } catch (e) {} n.scrollIntoView(); }
   function rtable(head, rows, opts) { return rows.length ? table(head, rows, opts) : el('div', { class: 'empty', text: 'ไม่มีข้อมูลในช่วงที่เลือก' }); }
   function stampTxt(s) { return s ? dLabel(s.slice(0, 10) + ' ' + s.slice(11, 16)) : ''; }
   function hrs(min) { return num(min / 60, 1); }
@@ -677,19 +774,21 @@
 
     /* 3 — รถเข้า + หมวกนิรภัย (ต้นทางมีเฉพาะรถเข้า) */
     if (gate) {
-      var gm2 = gate.monthly.filter(function (r) { return inRange(r.month); }), cars = sm(gate.monthly, function (r) { return r.cars; }), mo = sm(gate.monthly, function (r) { return r.motorcycles; }), nh = sm(gate.monthly, function (r) { return r.noHelmet; }), days = sm(gate.monthly, function (r) { return r.days; });
-      ov.push(days ? { to: 'gate', icon: 'car', l: 'รถเข้ามหาวิทยาลัย', v: num(cars + mo), u: 'คัน', s: 'ไม่สวมหมวก ' + num(nh) + ' ราย · ' + days + ' วันที่มีข้อมูล', color: C.c3 } : { to: 'gate', icon: 'car', l: 'รถเข้ามหาวิทยาลัย', na: 'ไม่มีข้อมูลในช่วงที่เลือก', color: C.c3 });
+      /* รอบ 15.4: ยอดและค่าเฉลี่ยคิดจากแถวรายวันด้วยกติกาเดียวกับการ์ดและกราฟ (MX.gateSum) — วันที่ช่องหมวกว่างไม่นับเป็นวันที่มีข้อมูลหมวก และไม่กลายเป็น 0 */
+      var gd = gateDays(), gm2 = MX.gateMonths(gd), Sm = function (k) { return MX.gateSum(gd, k); }, gC = Sm('c'), gM = Sm('m'), gA = Sm('cars'), gH = Sm('h'), days = gd.length, hd = gm2.some(function (r) { return r.h.days !== r.days; }), gsc = MX.scopeTxt(gd, gate.gates);
+      ov.push(days ? { to: 'gate', icon: 'car', l: 'รถเข้ามหาวิทยาลัย', v: gv(gA), u: gA.days ? 'คัน' : '', s: 'ไม่สวมหมวก ' + gv(gH, 'ราย') + ' · ' + days + ' วันที่มีข้อมูล', color: C.c3 } : { to: 'gate', icon: 'car', l: 'รถเข้ามหาวิทยาลัย', na: 'ไม่มีข้อมูลในช่วงที่เลือก', color: C.c3 });
       add('gate', 'รถเข้า / หมวกนิรภัย', repSec('gate', 'helmet', 'รายงานจำนวนรถเข้าและผู้ไม่สวมหมวกนิรภัย', { more: 'gate', note: rt + ' · อัปเดต ' + dLabel(gate.updated), tag: 'มีเฉพาะจำนวนรถเข้า — ยังไม่มีข้อมูลรถออก', color: C.c3 }, [
-        tiles(days ? [{ l: 'รถยนต์เข้า', v: num(cars), u: 'คัน', color: C.c3 }, { l: 'รถจักรยานยนต์เข้า', v: num(mo), u: 'คัน', color: C.c1 }, { l: 'ผู้ไม่สวมหมวกนิรภัย', v: num(nh), u: 'ราย', s: 'ควรตรวจการกรอกบางวัน', color: C.c2 },
-          { l: 'วันที่มีข้อมูล', v: num(days), u: 'วัน', s: 'ผลรวมประตู 1, 3, 4, 5, 6', color: C.c5 }, { l: 'รถออก', na: 'ยังไม่มีข้อมูลยืนยัน' }] : [{ l: 'รถเข้ามหาวิทยาลัย', na: 'ไม่มีข้อมูลในช่วงที่เลือก' }]),
-        figure('ตารางรายเดือน', 'หน่วย: คัน (รถเข้า) · ราย (ผู้ไม่สวมหมวก)', rtable(['เดือน', 'วันที่มีข้อมูล', 'รถยนต์เข้า', 'รถจักรยานยนต์เข้า', 'รวมรถเข้า', 'ผู้ไม่สวมหมวก'],
-          gm2.map(function (r) { return [mFull(r.month), num(r.days), num(r.cars), num(r.motorcycles), num(r.cars + r.motorcycles), num(r.noHelmet)]; }), { num: [1, 2, 3, 4, 5], foot: ['รวม', num(days), num(cars), num(mo), num(cars + mo), num(nh)] })),
+        tiles(days ? [gTile('รถยนต์เข้า', gC, 'คัน', C.c3), gTile('รถจักรยานยนต์เข้า', gM, 'คัน', C.c1), gTile('ผู้ไม่สวมหมวกนิรภัย', gH, 'ราย', C.c2, 'เฉลี่ย ' + MX.avgTxt(gH.avg) + ' ราย/วัน' + (gH.days !== days ? ' จาก ' + num(gH.days) + ' วันที่มีข้อมูล' : '') + (function (o) { return o ? ' · มีค่าที่ต้องตรวจสอบ ' + o + ' รายการ' : ''; })(MX.helmetOdd(gd, gate.gates).length)),
+          { l: 'วันที่มีข้อมูล', v: num(days), u: 'วัน', s: gate.gates ? 'ผลรวมประตู ' + gate.gates.join(', ') : 'ผลรวมทุกประตูที่บันทึก', color: C.c5 }, { l: 'รถออก', na: 'ยังไม่มีข้อมูลยืนยัน' }] : [{ l: 'รถเข้ามหาวิทยาลัย', na: 'ไม่มีข้อมูลในช่วงที่เลือก' }]),
+        gsc ? el('p', { class: 'x-miss', text: 'ขอบเขตของยอด: ' + gsc }) : null,
+        figure('ตารางรายเดือน', 'หน่วย: คัน (รถเข้า) · ราย (ผู้ไม่สวมหมวก)', rtable(['เดือน', 'วันที่มีข้อมูล', 'รถยนต์เข้า', 'รถจักรยานยนต์เข้า', 'รวมรถเข้า', 'ผู้ไม่สวมหมวก'].concat(hd ? ['วันที่มีข้อมูลหมวก'] : []),
+          gm2.map(function (r) { return [mFull(r.month), num(r.days), gv(r.c), gv(r.m), gv(r.cars), gv(r.h)].concat(hd ? [num(r.h.days)] : []); }), { num: [1, 2, 3, 4, 5, 6], foot: ['รวม', num(days), gv(gC), gv(gM), gv(gA), gv(gH)].concat(hd ? [num(gH.days)] : []) })),
         el('div', { class: 'grid2' }, [figure('รถเข้ารายวัน', 'หน่วย: คัน', gateDailyChart()), figure('ผู้ไม่สวมหมวกนิรภัยรายวัน', 'หน่วย: ราย', helmetDailyChart())])]));
     }
 
     /* 4 — แผนที่จุดเกิดเหตุ */
     if (am) { var np = mapPoints().length;
-      add('map', 'แผนที่จุดเกิดเหตุ', repSec('map', 'map', 'แผนที่จุดเกิดอุบัติเหตุ', { more: 'accident-map', moreLabel: 'เปิดแผนที่เต็มและรายชื่อจุด', note: num(np) + ' จุดในช่วง ' + rt, color: C.c3 }, [
+      add('map', 'แผนที่จุดเกิดเหตุ', repSec('map', 'map', 'แผนที่จุดเกิดอุบัติเหตุ', { more: 'accident-map', moreLabel: 'เปิดแผนที่เต็มและรายชื่อจุด', note: mapGap(am) || num(np) + ' จุดในช่วง ' + rt + ' · ไฟล์สรุป บันทึกถึง ' + dLabel(am.updated), color: C.c3 }, [
         el('div', { class: 'card dash-mapcard' }, [dashMap(), el('div', { class: 'legend' }, [el('span', {}, [el('i', { style: 'background:' + C.c3 }), V]), el('span', {}, [el('i', { style: 'background:' + C.c2 }), G]),
           el('span', {}, [el('i', { style: 'background:var(--brand-d);border-radius:50%' }), 'วงกลมตัวเลข = หลายจุดใกล้กัน (กดเพื่อขยาย)'])])])])); }
 
@@ -774,22 +873,33 @@
       { name: P, color: C.c3, values: rows.map(function (r) { return r.byType[P] || 0; }) }, { name: 'เหตุอื่น (บังคับล้อ ลักทรัพย์ ปรับ รปภ. ฯลฯ)', color: C.c5, values: rows.map(other) }],
       { aria: 'จำนวนเหตุการณ์รายเดือน', unit: 'เหตุการณ์', int: true, onPick: onPick });
   }
+  /* รอบ 15.4: ทุกกราฟ/ตารางของรถเข้าและหมวกอ่านค่าผ่าน MX.gateVal / gateSum เหมือนการ์ด — ช่องว่างทั้งวัน = ไม่มีข้อมูล · บันทึก 0 = 0 · มีค่าบางประตู = บอกประตูที่ขาด */
+  function gv(S, u) { return S.days ? num(S.total) + (u ? ' ' + u : '') : 'ไม่มีข้อมูล'; }
+  function gTile(l, S, u, color, sub) { return S.days ? { l: l, v: num(S.total), u: u, s: sub, color: color } : { l: l, na: 'ไม่มีข้อมูล', s: 'ช่องนี้ว่างทุกวันในช่วงที่เลือก (ไม่ใช่ 0)' }; }
   function gateMonthChart(onPick) {
-    var rows = mod('gate').monthly.filter(function (r) { return inRange(r.month); });
-    return bars(rows.map(function (r) { return { label: mLabel(r.month) + ' (' + r.days + ' วัน)', full: mFull(r.month) + ' · ' + r.days + ' วันที่มีข้อมูล', month: r.month }; }), [
-      { name: 'รถยนต์', color: C.c3, values: rows.map(function (r) { return r.cars; }) }, { name: 'รถจักรยานยนต์', color: C.c1, values: rows.map(function (r) { return r.motorcycles; }) }],
-      { aria: 'รถเข้ารายเดือน', unit: 'คัน', onPick: onPick });
+    var rows = MX.gateMonths(gateDays());
+    return bars(rows.map(function (r) { return { label: mLabel(r.month) + ' (' + r.cars.days + ' วัน)', full: mFull(r.month) + ' · ' + r.cars.days + ' วันที่มีข้อมูล', month: r.month }; }), [
+      { name: 'รถยนต์', color: C.c3, values: rows.map(function (r) { return r.c.total; }) }, { name: 'รถจักรยานยนต์', color: C.c1, values: rows.map(function (r) { return r.m.total; }) }],
+      { aria: 'รถเข้ารายเดือน', unit: 'คัน', miss: true, onPick: onPick });
   }
   function gateDays() { return mod('gate').daily.filter(function (r) { return inRange(r.date.slice(0, 7)); }); }
-  function dCols(d) { return d.map(function (r) { return { label: (+r.date.slice(8)) + ' ' + TH_M[+r.date.slice(5, 7) - 1], full: dLabel(r.date) }; }); }
+  function dCols(d, notes) { return d.map(function (r) { return { label: (+r.date.slice(8)) + ' ' + TH_M[+r.date.slice(5, 7) - 1], full: dLabel(r.date), note: (notes || {})[r.date] }; }); }
+  function gateRange() { var a = state.from || MONTHS[0], b = state.to || MONTHS[MONTHS.length - 1]; return { from: a + '-01', to: minS(b + '-' + pad2(monthEnd(b)), todayStr()) }; }
+  function gateDayRows() {      /* รวมวันที่ไม่มีแถวในต้นทางเป็นแถวว่าง → กราฟเห็นว่าขาด ไม่ใช่ 0 */
+    var miss = xGateCover(gateRange(), mod('gate')).miss.map(function (x) { return { date: x, cars: null, motorcycles: null, noHelmet: null }; }); return gateDays().concat(miss).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  }
+  /* หมายเหตุของแต่ละวัน: ประตูที่ไม่มีค่า และวันที่มีมากกว่าหนึ่งแถว → { วันที่: ข้อความ } */
+  function gateNotes(rows, kind) {
+    var g = mod('gate'), o = MX.partDays(rows, g.gates, kind); if (!rows.length) return o; rows.forEach(function (r) { if (MX.gateVal(kind, r) == null) o[r.date] = 'ช่อง' + (kind === 'helmet' ? 'หมวก' : 'รถเข้า') + 'ว่างทั้งวัน'; });      /* มีแถวแต่ไม่ได้กรอกช่องนี้ ต่างจากวันที่ไม่มีแถว */
+    MX.pending(g, rows[0].date, rows[rows.length - 1].date).dup.forEach(function (x) { o[x.date] = (o[x.date] ? o[x.date] + ' · ' : '') + 'มีมากกว่า 1 แถว' + (x[kind].length ? 'ที่ค่าไม่ตรงกัน' : 'ค่าเท่ากัน') + ' ใช้แถวหลังสุด'; }); return o;
+  }
   function gateDailyChart() {
-    var d = gateDays();
-    return bars(dCols(d), [{ name: 'รถยนต์', color: C.c3, values: d.map(function (r) { return r.cars; }) }, { name: 'รถจักรยานยนต์', color: C.c1, values: d.map(function (r) { return r.motorcycles; }) }],
-      { aria: 'รถเข้ารายวัน', unit: 'คัน', h: 280 });
+    var d = gateDayRows(), val = function (k) { return d.map(function (r) { return MX.gateVal(k, r); }); };
+    return bars(dCols(d, gateNotes(d, 'cars')), [{ name: 'รถยนต์', color: C.c3, values: val('c') }, { name: 'รถจักรยานยนต์', color: C.c1, values: val('m') }], { aria: 'รถเข้ารายวัน', unit: 'คัน', h: 280, miss: true });
   }
   function helmetDailyChart() {
-    var d = gateDays();
-    return bars(dCols(d), [{ name: 'ผู้ไม่สวมหมวกนิรภัย', color: C.c2, values: d.map(function (r) { return r.noHelmet; }) }], { aria: 'ผู้ไม่สวมหมวกนิรภัยรายวัน', unit: 'ราย', h: 240 });
+    var d = gateDayRows();
+    return bars(dCols(d, gateNotes(d, 'helmet')), [{ name: 'ผู้ไม่สวมหมวกนิรภัย', color: C.c2, values: d.map(function (r) { return MX.gateVal('helmet', r); }) }], { aria: 'ผู้ไม่สวมหมวกนิรภัยรายวัน', unit: 'ราย', h: 240, miss: true });
   }
   function lfChart(onPick) {
     var m = mod('lostfound').monthly.filter(function (r) { return inRange(r.month); });
@@ -931,9 +1041,9 @@
     var inc = mod('incidents');
     v.appendChild(pageHead('ระบบรายงานเหตุการณ์ — สถิติแจ้งเหตุและอุบัติเหตุ', 'เหตุการณ์ที่เจ้าหน้าที่บันทึกในระบบรายงานเหตุการณ์ แยกประเภทและเดือนที่เกิดเหตุ', rangeCtrl()));
     if (inc) {
-      var tot = sumMonthly(inc.monthly, function (r) { return sumObj(r.byType); }), t = function (n) { return sumMonthly(inc.monthly, function (r) { return r.byType[n]; }); };
+      var tot = sumMonthly(inc.monthly, function (r) { return sumObj(r.byType); }), t = function (n) { return sumMonthly(inc.monthly, function (r) { return r.byType[n]; }); }, acc = sumMonthly(inc.monthly, function (r) { return Object.keys(r.byType).reduce(function (x, k) { return x + (isAcc({ type: k }) ? r.byType[k] || 0 : 0); }, 0); });      /* รอบ 15: ยอดเดียวกับตัวเลข “อุบัติเหตุ” ของหน้าหลัก */
       v.appendChild(kpiGrid([
-        { icon: 'alert', label: 'เหตุการณ์ทั้งหมด', value: num(tot), unit: 'เหตุ', scope: rangeText(), updated: inc.updated },
+        { icon: 'alert', label: 'เหตุการณ์ทั้งหมด', value: num(tot), unit: 'เหตุ', sub: 'ในจำนวนนี้เป็นอุบัติเหตุ ' + num(acc) + ' ครั้ง', scope: rangeText(), updated: inc.updated },
         { icon: 'car', label: V, value: num(t(V)), unit: 'เหตุ', scope: rangeText(), color: C.c1 },
         { icon: 'alert', label: G, value: num(t(G)), unit: 'เหตุ', scope: rangeText(), color: C.c2 },
         { icon: 'heart', label: P, value: num(t(P)), unit: 'ครั้ง', scope: rangeText(), color: C.c3 }]));
@@ -946,42 +1056,87 @@
     }
     v.appendChild(systemsSection(['incident-report', 'dashboard-ai', 'event-incident']));
   };
+  function gateMissTxt() {      /* รอบ 15: วันที่ขาดในช่วงที่เลือก (ไม่ใช่ 0) */
+    var g = mod('gate'); if (!g || !g.daily.length || !state.from) return ''; var c = xGateCover(gateRange(), g);
+    return [c.miss.length ? 'ไม่มีข้อมูล ' + c.miss.length + ' จาก ' + c.all + ' วัน: ' + dayList(c.miss, 4) + ' (ไม่นับเป็น 0)' : '', MX.scopeTxt(gateDays(), g.gates)].filter(Boolean).join(' · ');
+  }
+  /* รอบ 15.2: เทียบกับช่วงก่อน — กติกาและช่วงเดียวกับการ์ดบนหน้าหลัก (ปีนี้จากหน้าหลัก = เทียบปีก่อน) */
+  function gateN(R) { var L = linkR(); return L && L.kind === 'year' ? 12 : (+R.to.slice(0, 4) * 12 + +R.to.slice(5, 7)) - (+R.from.slice(0, 4) * 12 + +R.from.slice(5, 7)) + 1; }
+  function covTxt(d, r) { return d === r ? 'ครบ ' + num(d) + ' วัน' : 'มีข้อมูล ' + num(d) + ' จาก ' + num(r) + ' วัน'; }
+  var GC_SHORT = { zero: 'ค่า 0 รอยืนยัน', dup: 'แถวซ้ำค่าไม่ตรงกัน', scope: 'มีข้อมูลเพียงช่วงเดียว', blank: 'มีช่องว่างบางวัน', cover: 'วันไม่ครบ', weekend: 'เสาร์–อาทิตย์ไม่เท่ากัน', fewdays: 'ยังไม่ครบหนึ่งสัปดาห์' };
+  function gcN(c, v, avg) { return v == null ? 'ไม่มีข้อมูล' : avg ? MX.cmpAvg(c, v) : num(v); }
+  function gateCmpSection(gate) {
+    var R = gateRange(), G = gate.gates || [], n = gateN(R), base = null, rows = [];
+    var get = function (kind, only) { return MX.gatePeriod({ gate: gate, kind: kind, from: R.from, to: R.to, n: n, today: todayStr(), only: only }); };
+    var line = function (name, c, kind, sub) { var u = kind === 'helmet' ? 'ราย/วัน' : 'คัน/วัน', rs = (c.reasons || []).map(function (r) { return r.code; }), why = !sub ? MX.whyTxt(c) : rs.length ? rs.map(function (k) { return GC_SHORT[k]; }).join(' · ') : GC_SHORT[c.code] || MX.whyTxt(c); if (!base && c.base) base = c;      /* ทุกแถวมีเหตุผล: แถวรวมเขียนเต็ม แถวประตูเขียนสั้น */
+      rows.push([sub ? el('span', { class: 'gc-sub', text: name }) : el('b', { text: name }), gcN(c, c.total), gcN(c, c.cur, 1), gcN(c, c.prevTotal), gcN(c, c.prev, 1), el('span', { class: 'gc' }, [xTrendP({ k: sub ? '' : kind, avgUnit: u }, c), why ? el('small', { text: why }) : null])]); };      /* แถวรายประตูใช้สีกลางเหมือนบนการ์ด: เป็นผลของบางประตู ไม่ใช่ของทั้งเรื่อง */
+    [['cars', 'รถเข้า'], ['helmet', 'ผู้ไม่สวมหมวกนิรภัย']].forEach(function (k) { var c = get(k[0]); if (c.cur == null && c.prev == null) return; line(k[1] + ' ทุกประตู', c, k[0]); if (c.code === 'nodata') return; if (c.sub && c.sub.gates.length > 1) line(MX.subName(c.sub), c.sub.cmp, k[0], true); if (c.code !== 'nogate') G.forEach(function (g) { line('ประตู ' + g, get(k[0], g), k[0], true); }); });
+    if (!rows.length) return section('เทียบกับช่วงก่อน', {}, [el('div', { class: 'empty', text: 'ยังเทียบช่วงก่อนไม่ได้ — ' + get('cars').why })]);
+    var B = base.base; return section('เทียบกับช่วงก่อน', { note: 'ยอดตามข้อมูลที่บันทึก · ' + dRange(B.a, B.b) + ' (' + covTxt(base.days, base.range) + ') กับ ' + dRange(B.pa, B.pb) + ' (' + covTxt(base.prevDays, base.prevRange) + ')' }, [table(['รายการ', 'ช่วงนี้ รวม', 'เฉลี่ย/วัน', 'ช่วงก่อน รวม', 'เฉลี่ย/วัน', 'ผลการเทียบ'], rows, { num: [1, 2, 3, 4], cls: 'm-st m-cmp' })]);
+  }
+  /* รอบ 15.3: รายการที่รอเจ้าของข้อมูลยืนยัน ในช่วงที่เลือกและช่วงก่อนที่ใช้เทียบ — บอกค่าที่บันทึกและสิ่งที่ระบบใช้อยู่ ไม่แก้หรือตัดค่าใด */
+  function gatePendingSection(gate) {
+    var R = gateRange(), B = MX.base(R.from, R.to, gateN(R), addDays(minS(gate.daily[gate.daily.length - 1].date, R.to), 1)), a = B && B.pa < R.from ? B.pa : R.from; if (a < gate.daily[0].date) a = gate.daily[0].date;
+    var P = MX.pending(gate, a, R.to), miss = xGateCover({ from: a, to: R.to }, gate).miss, rows = [], byG = function (L) { var o = {}; L.forEach(function (x) { (o[x.gate] = o[x.gate] || []).push(x); }); return Object.keys(o).sort().map(function (g) { return [g, o[g].map(function (x) { return x.kind + ' ' + num(x.days.length) + ' วัน (' + dayList(x.days, 3) + ')'; })]; }); }, lines = function (L) { return el('span', { class: 'gc' }, L.map(function (t) { return el('span', { text: t }); })); };
+    P.dup.forEach(function (x) { var df = [['รถเข้า', x.cars], ['หมวก', x.helmet]].filter(function (k) { return k[1].length; }).map(function (k) { return k[0] + (k[1][0] === '?' ? '' : 'ที่ประตู ' + k[1].join(', ')); });      /* รอบ 15.4: บอกประตูที่ค่าของแต่ละแถวไม่ตรงกัน */
+      rows.push(['วันที่ซ้ำ', dLabel(x.date), x.rows.length ? lines(x.rows.map(function (r, i) { return 'แถวที่ ' + (i + 1) + (r.rec ? ' บันทึก ' + dLabel(r.rec) : '') + ': รถเข้า ' + gv(MX.gateSum([r], 'cars'), 'คัน') + ' · ไม่สวมหมวก ' + gv(MX.gateSum([r], 'helmet'), 'ราย') + (r.used ? ' (ใช้แถวนี้)' : ''); }).concat(df.length ? ['ไม่ตรงกัน: ' + df.join(' · ')] : [])) : 'มีมากกว่า 1 แถว', 'ใช้แถวหลังสุด ไม่บวกซ้ำ' + (df.length ? ' และยังไม่สรุปแนวโน้มของช่วงที่รวมวันนี้' : ' ค่าเท่ากันทุกแถว')]); });
+    P.none.forEach(function (x) { rows.push(['ช่องว่างทั้งวัน', x.kind + ' ทุกประตู', num(x.days.length) + ' วัน (' + dayList(x.days, 3) + ')', 'ไม่มีข้อมูล ไม่นับเป็น 0']); });
+    byG(P.zero).forEach(function (x) { rows.push(['ค่า 0', 'ประตู ' + x[0], lines(x[1]), 'นับเป็น 0 ตามที่บันทึก']); });
+    P.odd.slice(-20).reverse().forEach(function (o) { rows.push(['ไม่สวมหมวกเท่ากับหรือมากกว่า จยย.', dLabel(o.date) + ' · ' + (o.gate ? 'ประตู ' + o.gate : 'รวมทุกประตู'), 'จยย. ' + (o.m == null ? 'ช่องว่าง' : num(o.m) + ' คัน') + ' · ไม่สวมหมวก ' + num(o.h) + ' ราย', 'นับตามที่บันทึกทั้งสองค่า']); });
+    byG(P.blank).forEach(function (x) { rows.push(['ช่องว่าง', 'ประตู ' + x[0], lines(x[1]), 'ไม่มีค่า ไม่นับเป็น 0']); });
+    if (miss.length) rows.push(['ไม่มีแถวในต้นทาง', dayList(miss, 4), num(miss.length) + ' วัน', 'ไม่นับเป็นวันที่มีข้อมูล']);
+    if (!rows.length) return null; var sc = section('รายการที่รอเจ้าของข้อมูลยืนยัน', { note: dRange(a, R.to) + ' (รวมช่วงก่อนที่ใช้เทียบ) · เลขทุกตัวในหน้านี้เป็นยอดตามข้อมูลที่บันทึก ระบบไม่ได้แก้หรือตัดค่าใดออก' }, [table(['เรื่อง', 'วันที่ / ประตู', 'ค่าที่บันทึก', 'ที่ใช้ในยอดตอนนี้'], rows, { cls: 'm-st m-pend' })]); sc.id = 'sec-pending'; return sc;
+  }
   PAGES.gate = function (v) {
-    var gate = mod('gate');
-    v.appendChild(pageHead('รายงานจำนวนรถเข้าและผู้ไม่สวมหมวกนิรภัย', 'ต้นทางมีเฉพาะจำนวนรถเข้า (เจ้าหน้าที่นับที่ประตู 1, 3, 4, 5, 6 รายวัน) — ยังไม่มีข้อมูลจำนวนรถออก', rangeCtrl()));
+    var gate = mod('gate'), D = gate ? gate.daily : [], gLast = D.length ? D[D.length - 1].date : '', gMiss = gateMissTxt(), rows = gate ? gateDays() : [], G = (gate && gate.gates) || [];
+    v.appendChild(pageHead('รายงานจำนวนรถเข้าและผู้ไม่สวมหมวกนิรภัย', 'จำนวนตามข้อมูลที่เจ้าหน้าที่บันทึกรายวัน' + (G.length ? ' ที่ประตู ' + G.join(', ') : '') + ' — ต้นทางไม่มีจำนวนรถออก', rangeCtrl()));
     if (gate) {
-      var cars = sumMonthly(gate.monthly, function (r) { return r.cars; }), mo = sumMonthly(gate.monthly, function (r) { return r.motorcycles; }), nh = sumMonthly(gate.monthly, function (r) { return r.noHelmet; }), days = sumMonthly(gate.monthly, function (r) { return r.days; });
-      v.appendChild(kpiGrid(days ? [
-        { icon: 'car', label: 'รถยนต์', value: num(cars), unit: 'คัน', scope: rangeText() + ' · ' + days + ' วัน', updated: gate.updated },
-        { icon: 'car', label: 'รถจักรยานยนต์', value: num(mo), unit: 'คัน', scope: rangeText(), color: C.c3 },
-        { icon: 'helmet', label: 'ผู้ไม่สวมหมวกนิรภัย', value: num(nh), unit: 'ราย', sub: (100 * nh / mo).toFixed(1) + '% ของรถจักรยานยนต์ที่นับได้', color: C.c2, tag: 'มีวันที่ค่าผิดสังเกต' },
-        { icon: 'calendar', label: 'เฉลี่ยต่อวัน', value: num(Math.round((cars + mo) / days)), unit: 'คัน/วัน', sub: 'รถยนต์ + รถจักรยานยนต์', color: C.c5 }] : [{ label: 'รถเข้ามหาวิทยาลัย', na: 'ไม่มีข้อมูลในช่วงที่เลือก' }]));
-      v.appendChild(el('div', { class: 'sec' }, [figure('รถเข้ารายวัน', 'หน่วย: คัน · ที่มา: จำนวนรถเข้า+หมวกนิรภัย · อัปเดต ' + dLabel(gate.updated), gateDailyChart())]));
+      var A = MX.gateSum(rows, 'cars'), H = MX.gateSum(rows, 'helmet'), CC = MX.gateSum(rows, 'c'), MM = MX.gateSum(rows, 'm'), odd = MX.helmetOdd(rows, G), by = MX.gateBy(rows, G);
+      var gk = function (icon, label, S, u, sub, o) { return Object.assign({ icon: icon, label: label, scope: rangeText() }, S.days ? { value: num(S.total), unit: u, sub: 'เฉลี่ย ' + MX.avgTxt(S.avg) + ' ' + u + '/วัน' + (sub || S.days !== rows.length ? ' จาก ' + S.days + ' วันที่มีข้อมูล' : '') } : { na: 'ไม่มีข้อมูล', sub: 'ช่องนี้ว่างทุกวันในช่วงที่เลือก (ไม่ใช่ 0)' }, o); };
+      v.appendChild(kpiGrid(rows.length ? [
+        gk('car', 'รถเข้ารวม', A, 'คัน', true, { scope: rangeText() + ' · ข้อมูลถึง ' + dLabel(gLast) }), gk('car', 'รถยนต์', CC, 'คัน', false, { color: C.c3 }), gk('car', 'รถจักรยานยนต์', MM, 'คัน', false, { color: C.c1 }),
+        gk('helmet', 'ผู้ไม่สวมหมวกนิรภัย', H, 'ราย', true, { color: C.c2, tag: odd.length ? 'มีค่าที่รอยืนยัน' : null })] : [{ label: 'รถเข้ามหาวิทยาลัย', na: 'ไม่มีข้อมูลในช่วงที่เลือก' }]));
+      v.appendChild(srcStateNode('gate')); if (gMiss) v.appendChild(el('p', { class: 'x-miss', text: gMiss }));
+      if (rows.length) v.appendChild(gateCmpSection(gate));
+      v.appendChild(el('div', { class: 'sec' }, [figure('รถเข้ารายวัน', 'หน่วย: คัน · ที่มา: จำนวนรถเข้า+หมวกนิรภัย · ข้อมูลถึง ' + dLabel(gLast), gateDailyChart())]));
       v.appendChild(el('div', { class: 'sec' }, [figure('ผู้ไม่สวมหมวกนิรภัยรายวัน', 'หน่วย: ราย · แยกจากกราฟจำนวนรถเพราะเป็นคนละหน่วยนับ', helmetDailyChart())]));
-      v.appendChild(section('สรุปรายเดือน', {}, [table(['เดือน', 'วันที่มีข้อมูล', 'รถยนต์', 'รถจักรยานยนต์', 'ไม่สวมหมวก', '% ไม่สวมหมวก'], gate.monthly.map(function (r) { return [mFull(r.month), r.days, num(r.cars), num(r.motorcycles), num(r.noHelmet), (100 * r.noHelmet / r.motorcycles).toFixed(1) + '%']; }), { num: [1, 2, 3, 4, 5] })]));
+      if (by) { var blank = by.some(function (x) { return x.c.blank || x.m.blank || x.h.blank; }), zt = function (x) { return x.days ? num(x.zero) : '–'; }, sumBy = function (ks) { var L = by.reduce(function (a, x) { return a.concat(ks.map(function (k) { return x[k]; })); }, []); return gSum2(L); }, gSum2 = function (L) { return L.some(function (x) { return x.days; }) ? num(L.reduce(function (a, x) { return a + x.total; }, 0)) : 'ไม่มีข้อมูล'; };
+        v.appendChild(section('ยอดรายประตู', { note: rangeText() + ' · ' + rows.length + ' วันที่มีข้อมูล · ค่าตามต้นทาง · 0 = บันทึกเป็น 0 ยังไม่ยืนยันว่าไม่มีรถหรือไม่ได้นับ' }, [table(['ประตู', 'รถเข้ารวม', 'รถยนต์', 'วันที่เป็น 0', 'รถจักรยานยนต์', 'วันที่เป็น 0', 'ผู้ไม่สวมหมวก', 'วันที่เป็น 0'].concat(blank ? ['ช่องว่าง'] : []), by.map(function (x) { return ['ประตู ' + x.gate, gSum2([x.c, x.m]), gv(x.c), zt(x.c), gv(x.m), zt(x.m), gv(x.h), zt(x.h)].concat(blank ? [num(x.c.blank + x.m.blank + x.h.blank)] : []); }), { num: [1, 2, 3, 4, 5, 6, 7, 8], foot: ['รวม', sumBy(['c', 'm']), sumBy(['c']), '', sumBy(['m']), '', sumBy(['h']), ''].concat(blank ? [''] : []) })])); }
+      var pend = gatePendingSection(gate); if (pend) v.appendChild(pend);
+      var GMn = MX.gateMonths(gate.daily), hd = GMn.some(function (r) { return r.h.days !== r.cars.days; }), aT = function (S) { return S.days ? MX.avgTxt(S.avg) : '–'; };      /* รอบ 15.4: ค่าเฉลี่ยหารด้วยวันที่มีค่าของเรื่องนั้น */
+      v.appendChild(section('สรุปรายเดือน', {}, [table(['เดือน', 'วันที่มีข้อมูล' + (hd ? 'รถ' : ''), 'รถยนต์', 'รถจักรยานยนต์', 'รถเข้ารวม', 'เฉลี่ย/วัน'].concat(hd ? ['วันที่มีข้อมูลหมวก'] : [], ['ผู้ไม่สวมหมวก', 'เฉลี่ย/วัน']), GMn.map(function (r) { return [mFull(r.month), r.cars.days, gv(r.c), gv(r.m), gv(r.cars), aT(r.cars)].concat(hd ? [r.h.days] : [], [gv(r.h), aT(r.h)]); }), { num: [1, 2, 3, 4, 5, 6, 7, 8] })]));
       v.appendChild(section('นิยามและข้อสังเกต', {}, [infoBox('จำนวนรถเข้า + หมวกนิรภัย', gate)]));
     }
     v.appendChild(systemsFold(['gate-tracker', 'helmet-quiz']));
   };
-  PAGES['accident-map'] = function (v) {
-    v.appendChild(pageHead('แผนที่จุดเกิดอุบัติเหตุ', 'อุบัติเหตุจากยานพาหนะและอุบัติเหตุทั่วไป ตามพิกัดในรายงานเหตุการณ์ · แสดงประเภท สถานที่ และเดือน', rangeCtrl()));
-    v.appendChild(el('p', { class: 'src', id: 'mapNote' }));
-    v.appendChild(el('div', { class: 'card mapcard', style: 'margin-top:8px' }, [
-      el('div', { class: 'map-left' }, [el('div', { class: 'map-tools', id: 'mapTools' }), el('div', { id: 'mapSvg', class: 'map-svg' }), el('p', { class: 'map-cap', id: 'mapCap' })]),
-      el('div', { class: 'map-right' }, [el('div', { id: 'mapDetail', class: 'map-detail' }), el('div', { id: 'mapEmbed', class: 'map-embed', hidden: 'hidden' }), el('div', { class: 'map-list-wrap' }, [el('table', { class: 'tbl', id: 'mapList' })])])]));
-    renderMap();
+  PAGES['accident-map'] = function (v) {      /* ลำดับบนจอแคบ: ตัวกรอง → แผนที่ → รายละเอียดจุดที่เลือก → สถานที่ซ้ำ → รายการ · จอกว้าง: แผนที่ซ้าย ที่เหลือขวา */
+    var am = mod('accidentMap'); clearTimeout(MP.slow); MP = { n: (MP.n || 0) + 1, view: '', late: false, touched: false, asked: false };
+    v.appendChild(pageHead('แผนที่จุดเกิดอุบัติเหตุ', 'อุบัติเหตุจากยานพาหนะและอุบัติเหตุทั่วไป ตามพิกัดที่ปักไว้ในรายงานเหตุการณ์', rangeCtrl()));
+    if (!am) { v.appendChild(el('div', { class: 'card empty', text: 'ยังเชื่อมต่อข้อมูลพิกัดไม่ได้' })); return; }
+    v.appendChild(el('p', { class: 'map-note', id: 'mapNote' }));
+    v.appendChild(el('div', { class: 'card mapcard' }, [el('div', { class: 'map-tools', id: 'mapTools' }),
+      el('div', { class: 'map-main' }, [el('div', { id: 'mapMsg' }), el('div', { class: 'map-stage' }, [el('div', { id: 'mapSvg', class: 'map-svg' }),
+        el('button', { type: 'button', class: 'map-home', id: 'mapHome', hidden: 'hidden', onclick: function () { if (lf.map) campusView(lf.map, am.box, true); } }, [ic('map', 16), 'มุมมองวิทยาเขต'])]), el('div', { class: 'map-cap', id: 'mapCap' })]),
+      el('div', { class: 'map-side' }, [el('div', { id: 'mapDetail', class: 'map-detail' }), el('div', { id: 'mapEmbed', class: 'map-embed', hidden: 'hidden' }), el('div', { id: 'mapDup', class: 'map-dup' }), el('div', { id: 'mapList', class: 'map-list-wrap' })])]));
+    v.appendChild(el('details', { class: 'card map-about' }, [el('summary', { text: 'ข้อมูลบนแผนที่มาจากไหน' }), el('ul', {}, [
+      'ผู้กรอกฟอร์มรายงานเหตุแตะหรือลากหมุดบนแผนที่ พิกัดถูกบันทึกในชีท “รายงานเหตุการณ์” คอลัมน์ “พิกัด (Lat, Lng)” แล้วนำมาทำเป็นไฟล์สรุปของเว็บนี้ จึงไม่ใช่ข้อมูลสดและไม่ใช่ตำแหน่ง GPS ของเครื่องที่ใช้กรอก',
+      'บันทึกถึง ' + dLabel(am.updated) + ' คือเวลาที่บันทึกรายงานล่าสุดซึ่งอยู่ในไฟล์ ไม่ใช่เวลาเกิดเหตุและไม่ใช่เวลาที่เปิดหน้านี้' + (DATA.stats.generatedAt ? ' ไฟล์สรุปสร้างเมื่อ ' + dLabel(String(DATA.stats.generatedAt).slice(0, 16).replace('T', ' ')) : ''),
+      'เดือนที่แสดงคือเดือนของวันที่เกิดเหตุ',
+      'ชื่อสถานที่และพิกัดแสดงตามที่บันทึก ไม่ได้รวมชื่อที่สะกดต่างกัน และไม่ได้แก้พิกัด'].map(function (t) { return el('li', { text: t }); }))]));
+    v.appendChild(el('p', { class: 'sro', id: 'mapSay', role: 'status' }));
+    renderMap(); if (state.sel >= 0) rowShow();
   };
   PAGES.cctv = function (v) {
     var m = mod('cctv');
     v.appendChild(pageHead('กล้องวงจรปิด (CCTV)', 'คำขอดูภาพกล้องวงจรปิดและผลการให้บริการ', rangeCtrl()));
     if (m) {
-      var R = ccRange(m), sc = R.all ? 'ทุกช่วงข้อมูล' : 'ในช่วงที่เลือก', fd = R.footage, rq = R.byRequester, topRq = Object.keys(rq).sort(function (a, b) { return rq[b] - rq[a]; })[0];      /* รอบ 14.5: ทุกการ์ดใช้นิยามและช่วงเดียวกัน */
+      var R = ccRange(m), sc = R.all ? 'ทุกช่วงข้อมูล' : rangeText(), fd = R.footage, rq = R.byRequester, topRq = Object.keys(rq).sort(function (a, b) { return rq[b] - rq[a]; })[0], ccDay = String(m.readAt || m.checkedAt || m.updated || '').slice(0, 10), ccShort = R.count === 0 && ccDay < minS((state.to || ccDay.slice(0, 7)) + '-31', todayStr());      /* รอบ 14.5: ทุกการ์ดใช้นิยามและช่วงเดียวกัน */
       v.appendChild(ccStateNode());
       v.appendChild(kpiGrid([
-        { icon: 'camera', label: 'คำขอในช่วงที่เลือก', value: num(R.count), unit: 'คำขอ', scope: rangeText() + (R.all ? '' : ' · ทั้งหมดที่มีข้อมูล ' + num(m.total) + ' คำขอ') + ' · ' + ccDataTxt() },
+        { icon: 'camera', label: 'คำขอดูกล้อง', na: ccShort ? 'ยังไม่มีตัวเลขครบช่วงนี้ — ผลที่มีถึง ' + dLabel(ccDay) + ' พบ 0 คำขอ' : null, value: num(R.count), unit: 'คำขอ', scope: rangeText() + (R.all ? '' : ' · ทั้งหมดที่มีข้อมูล ' + num(m.total) + ' คำขอ') + ' · ' + ccDataTxt() },
         { icon: 'shield', label: 'ปิดเคสแล้ว', value: num(R.byStatus['ปิดเคส'] || 0), unit: 'จาก ' + num(R.all ? m.total : R.count), sub: sc + (kvTxt(R.byStatus, 'ปิดเคส') ? ' · ' + kvTxt(R.byStatus, 'ปิดเคส') : ''), color: C.c3 },
         { icon: 'search', label: 'พบภาพ / ไม่พบภาพ', value: num(fd['พบภาพ'] || 0) + ' / ' + num(fd['ไม่พบภาพ'] || 0), unit: 'คำขอ', sub: 'ยังไม่ระบุผล ' + num(fd['ไม่ได้ระบุ'] || 0) + ' คำขอ · ' + sc, color: C.c4 },
-        topRq ? { icon: 'users', label: 'ผู้ขอ', value: num(rq[topRq]), unit: topRq, sub: (kvTxt(rq, topRq) || '—') + ' · ' + sc, color: C.c5 } : { icon: 'users', label: 'ผู้ขอ', na: 'ไม่มีคำขอในช่วงที่เลือก', color: C.c5 }]));
+        topRq ? { icon: 'users', label: 'ผู้ขอ', value: num(rq[topRq]), unit: topRq, sub: (kvTxt(rq, topRq) || '—') + ' · ' + sc, color: C.c5 } : { icon: 'users', label: 'ผู้ขอ', na: 'ไม่มีคำขอใน ' + rangeText(), color: C.c5 }]));
       var g = el('div', { class: 'grid2' });
       var rows = R.rows, bu = R.byUnit;
       g.appendChild(figure('คำขอรายเดือน', 'ที่มา: CCTV_Requests · ' + ccDataTxt(), bars(rows.map(function (r) { return { label: mLabel(r.month), full: mFull(r.month) }; }), [{ name: 'คำขอ', color: C.c1, values: rows.map(function (r) { return r.count; }) }], { h: 220, int: true })));
@@ -994,7 +1149,7 @@
   PAGES.vehicle = function (v) {
     var vr = mod('vehicleRegistration'), rt = mod('ruenthai');
     v.appendChild(pageHead('ระบบลงทะเบียนยานพาหนะ', 'การลงทะเบียนยานพาหนะบุคลากร/นักศึกษา และแบบสำรวจลานจอดรถเรือนไทย'));
-    if (vr) v.appendChild(kpiGrid(Object.keys(vr.rows).map(function (n, i) { return vr.rows[n] == null ? { icon: 'car', label: n, na: /จักรยานยนต์/.test(n) && /นักศึกษา/.test(n) ? studentMotoNa() : 'ไม่มีข้อมูลยืนยัน', color: C.c5 } : { icon: 'car', label: n, value: num(vr.rows[n]), unit: 'รายการ', updated: /จักรยานยนต์/.test(n) && /นักศึกษา/.test(n) && vr.studentMoto ? vr.studentMoto.checkedAt : vr.updated, sub: /จักรยานยนต์/.test(n) && /นักศึกษา/.test(n) && vr.studentMoto ? 'อ่านสด · 1 RefCode = 1 รายการ' : 'ไฟล์สรุป · นับตามแถว', color: [C.c1, C.c3, C.c4, C.c5][i] }; })));
+    if (vr) v.appendChild(kpiGrid(Object.keys(vr.rows).map(function (n, i) { return vr.rows[n] == null ? { icon: 'car', label: n, na: /จักรยานยนต์/.test(n) && /นักศึกษา/.test(n) ? studentMotoNa() : 'ไม่มีข้อมูลยืนยัน', color: C.c5 } : { icon: 'car', label: n, value: num(vr.rows[n]), unit: 'รายการ', updated: /จักรยานยนต์/.test(n) && /นักศึกษา/.test(n) && vr.studentMoto ? vr.studentMoto.checkedAt : vr.updated, sub: /จักรยานยนต์/.test(n) && /นักศึกษา/.test(n) && vr.studentMoto ? 'อ่านจากต้นทาง · 1 RefCode = 1 รายการ' : 'ไฟล์สรุป · นับตามแถว', color: [C.c1, C.c3, C.c4, C.c5][i] }; })));
     var rts = extra('ruenthaiSurvey'); if (rts) v.appendChild(section('แบบสำรวจลานจอดรถเรือนไทย', { more: 'parking' }, [kpiGrid([{ icon: 'file', label: 'แบบสำรวจที่ส่งแล้ว', value: num(rts.total), unit: 'ชุด', sub: dLabel(rts.from).replace(/ \d{4}$/, '') + ' – ' + dLabel(rts.updated), color: C.c4 }])]));
     v.appendChild(systemsSection(['veh-staff', 'veh-student', 'ruenthai']));
   };
@@ -1035,6 +1190,13 @@
     }
     v.appendChild(systemsSection(['borrow']));
   };
+  function lfSpan(lf) { var m = lf.monthly, a = m.length ? m[0].month.slice(0, 4) : '', b = m.length ? m[m.length - 1].month.slice(0, 4) : ''; return !a ? 'ทั้งหมดที่มีข้อมูล' : a === b ? 'ทั้งปี ' + be(a) : 'ปี ' + be(a) + '–' + be(b); }      /* รอบ 15.2: ปีมาจากข้อมูล */
+  function lfYearSection(lf) {      /* ข้ามปี พ.ศ.: สรุปแยกปี และบอกที่มาของปีที่ยังไม่มีแท็บรายปี */
+    var ys = {}; lf.monthly.forEach(function (r) { var y = be(r.month.slice(0, 4)), o = (ys[y] = ys[y] || {}); Object.keys(r.byType).forEach(function (t) { o[t] = (o[t] || 0) + r.byType[t]; o.all = (o.all || 0) + r.byType[t]; }); });
+    var k = Object.keys(ys).sort(), src = {}; (lf.years || []).forEach(function (x) { src[x.year] = x; }); if (k.length < 2 && !(lf.years || []).some(function (x) { return x.source !== 'tab' || x.added; })) return null;
+    var from = function (x) { return !x || (x.source === 'tab' && !x.added) ? 'แท็บรายปี (LF_New และแบบฟอร์มเดิม)' : x.source === 'tab' ? 'แท็บรายปี + LF_New ที่แท็บยังไม่มี ' + num(x.added) + ' รายการ' : 'LF_New เท่านั้น ไม่รวมแบบฟอร์มเดิม (' + (x.tab === 'empty' ? 'แท็บรายปียังว่าง' : 'ยังไม่ได้เชื่อมแท็บรายปี') + ')'; };      /* รอบ 15.4: บอกว่ายอดของแต่ละปีครอบคลุมรายการใด */
+    return section('สรุปรายปี', {}, [table(['ปี พ.ศ.', 'แจ้งของหาย', 'เก็บของได้', 'รับของคืน', 'รวม', 'ที่มา'], k.map(function (y) { var o = ys[y]; return [y, num(o['สิ่งของสูญหาย'] || 0), num(o['พบสิ่งของ'] || 0), num(o['รับของคืน'] || 0), num(o.all || 0), from(src[y])]; }), { num: [1, 2, 3, 4] })]);
+  }
   PAGES.lostfound = function (v) {
     var lf = mod('lostfound');
     v.appendChild(pageHead('แจ้งของหาย / เก็บของได้', 'สถิติรายเดือน สถานะการดำเนินการ และรายการพร้อมรูปภาพจากระบบ Lost & Found', rangeCtrl()));
@@ -1044,12 +1206,14 @@
         { icon: 'search', label: 'แจ้งของหาย', value: num(lt('สิ่งของสูญหาย')), unit: 'รายการ', scope: rangeText(), updated: lf.updated, color: C.c4 },
         { icon: 'box', label: 'เก็บของได้', value: num(lt('พบสิ่งของ')), unit: 'รายการ', scope: rangeText(), color: C.c3 },
         { icon: 'file', label: 'แบบฟอร์มรับของคืน', value: num(lt('รับของคืน')), unit: 'รายการ', scope: rangeText(), color: C.c1 },
-        { icon: 'shield', label: 'สถานะ “รับของคืนแล้ว”', value: num(lf.returned), unit: 'รายการ', sub: 'รอเจ้าของมารับ ' + stCount(lf.byStatus, 'เจ้าของยังไม่มารับคืน') + ' · ช่วยหาแล้วยังไม่พบ ' + stCount(lf.byStatus, 'ช่วยหาแล้วยังไม่พบ'), scope: 'ทั้งปี 2569', color: C.c5 }]));
+        { icon: 'shield', label: 'สถานะ “รับของคืนแล้ว”', value: num(lf.returned), unit: 'รายการ', sub: 'รอเจ้าของมารับ ' + stCount(lf.byStatus, 'เจ้าของยังไม่มารับคืน') + ' · ช่วยหาแล้วยังไม่พบ ' + stCount(lf.byStatus, 'ช่วยหาแล้วยังไม่พบ'), scope: lfSpan(lf), color: C.c5 }]));
+      v.appendChild(srcStateNode('lostfoundYear'));
       var g = el('div', { class: 'grid2' });
       g.appendChild(figure('รายเดือนแยกประเภท', 'ที่มา: แจ้งของหาย · อัปเดต ' + dLabel(lf.updated), lfChart()));
-      g.appendChild(figure('สถานะการดำเนินการ (ทั้งปี 2569)', lf.total + ' รายการ', hbars(Object.keys(lf.byStatus).map(function (s) { return { label: s, value: lf.byStatus[s], color: s === 'รับของคืนแล้ว' ? C.c3 : C.c5 }; }), Math.max.apply(null, Object.keys(lf.byStatus).map(function (s) { return lf.byStatus[s]; })), { labelW: 190 })));
+      g.appendChild(figure('สถานะการดำเนินการ (' + lfSpan(lf) + ')', lf.total + ' รายการ', hbars(Object.keys(lf.byStatus).map(function (s) { return { label: s, value: lf.byStatus[s], color: s === 'รับของคืนแล้ว' ? C.c3 : C.c5 }; }), Math.max.apply(null, Object.keys(lf.byStatus).map(function (s) { return lf.byStatus[s]; })), { labelW: 190 })));
       v.appendChild(el('div', { class: 'sec' }, [g]));
       if (extra('lostfoundStatus')) v.appendChild(section('รายเดือนแยกสถานะ', { note: extra('lostfoundStatus').definition }, [figure('สถานะรายการรายเดือน', 'หน่วย: รายการ · ตรวจ ' + dLabel(extra('lostfoundStatus').checkedAt), lfStatusChart())]));
+      var ly = lfYearSection(lf); if (ly) v.appendChild(ly);
       v.appendChild(section('รายการและรูปภาพ', {}, [el('div', { id: 'lfList' })])); renderLfList();
       v.appendChild(section('นิยาม', {}, [infoBox('Lost & Found', lf)]));
     }
@@ -1087,13 +1251,23 @@
       'วันที่และเดือนตีความตามเขตเวลา Asia/Bangkok และแสดงปีเป็น พ.ศ.'])])]));
   };
 
-  /* ---------- แผนที่อุบัติเหตุ ---------- */
   /* ---------- แผนที่จุดเกิดอุบัติเหตุ ----------
+   * ที่มาของจุด: ฟอร์มรายงานเหตุเดิม (แตะหรือลากหมุด) → ชีท “รายงานเหตุการณ์” คอลัมน์ “พิกัด (Lat, Lng)” → ไฟล์สรุป data/stats.json (accidentMap) → หน้านี้ จึงไม่ใช่ข้อมูลสด
+   *   updated = “วันเวลาที่บันทึก” ของรายงานล่าสุดในไฟล์ · month = เดือนของวันที่เกิดเหตุ · ไม่แก้และไม่เดาพิกัด จุดที่วาดไม่ได้ยังอยู่ในรายการพร้อมเหตุผล
    * ลำดับการเลือกแผนที่: (1) Google Maps เฉพาะเมื่อผู้ดูแลใส่ Browser key ที่จำกัดสิทธิ์ไว้ใน config.js (รุ่นนี้ไม่มี key)
    * (2) Leaflet + OpenStreetMap แบบเดียวกับแผนที่ของ Dashboard AI เดิม (ไม่ต้องใช้ API key)  (3) แผนผังตามพิกัดจริงในหน้า — ใช้เมื่อแผนที่พื้นหลังโหลดไม่สำเร็จ
    * จุดบนแผนที่มีเฉพาะ ประเภทเหตุ / ชื่อสถานที่ / เดือน — ไม่มีชื่อบุคคล เวลา รูปภาพ หรือข้อความเหตุการณ์ */
   var gmState = { loading: false };
-  var lf = { map: null, layer: null, el: null, pts: [], failed: false, reason: '', ok: 0, err: 0, loading: false };
+  var lf = { map: null, layer: null, el: null, pts: [], single: [], failed: false, reason: '', probe: null, probing: false, n: 0, waiters: [], css: false };
+  var MP = {};      /* หน้า #accident-map ที่เปิดอยู่ · view = สิ่งที่เห็นจริง (osm / plan / wait / google) */
+  /* เวลารอสูงสุดของพื้นแผนที่ (มิลลิวินาที): slow = เริ่มแสดงแผนผังระหว่างรอ · probe = ภาพตัวอย่างจาก OpenStreetMap · lib = ไลบรารีแผนที่ของเว็บนี้ · tiles = ภาพแรกของแต่ละมุมมอง */
+  var MAP_WAIT = { slow: 3e3, probe: 10e3, lib: 20e3, tiles: 10e3 };
+  /* พิกัดใช้วาดได้ = ตัวเลขจริงในช่วงของโลก และไม่ใช่ 0,0 · อยู่ในกรอบ = วาดบนแผนผังได้ */
+  function geoOk(p) { return typeof p.lat === 'number' && typeof p.lng === 'number' && isFinite(p.lat) && isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180 && !(p.lat === 0 && p.lng === 0); }
+  function inBox(p, b) { return geoOk(p) && p.lat >= b.latMin && p.lat <= b.latMax && p.lng >= b.lngMin && p.lng <= b.lngMax; }
+  function metres(a, c) { var k = Math.PI / 180, x = (a.lng - c.lng) * k * Math.cos((a.lat + c.lat) / 2 * k), y = (a.lat - c.lat) * k; return 6371e3 * Math.sqrt(x * x + y * y); }
+  function calmMap() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function campusView(map, b, move) { map.fitBounds([[b.latMin, b.lngMin], [b.latMax, b.lngMax]], { animate: !!move && !calmMap() }); }
   function useGoogleMap() { return !!CFG.googleMapsApiKey && !window.__HUB_PREVIEW__; }
   /* OpenStreetMap ปฏิเสธคำขอไทล์ที่ไม่มี Referer (เช่นเปิดไฟล์จากเครื่อง file://) และตอบเป็นภาพ “Access blocked” — จึงไม่เรียกไทล์เลยในกรณีนั้น และตรวจสถานะไทล์ตัวอย่างก่อนใช้ทุกครั้ง */
   function tilesAllowed() { return /^https?:$/.test(location.protocol); }
@@ -1104,16 +1278,23 @@
     return L.tileLayer(OSM_TILE, { maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin',
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' });
   }
-  /* ตรวจไทล์ตัวอย่าง 1 ครั้ง + โหลด Leaflet แล้วเรียก cb(ok) — ถ้าแหล่งแผนที่ปฏิเสธ จะไม่เรียกไทล์ต่อและใช้แผนผังแทน */
+  /* ตรวจภาพตัวอย่าง 1 ครั้ง + โหลด Leaflet แล้วเรียก cb(ok) — ถูกปฏิเสธ เครือข่ายขาด หรือเกินเวลา = ใช้แผนผังแทน และไม่เรียกภาพต่อ · n = เลขรอบ กดลองใหม่แล้วคำตอบของรอบเก่าไม่มีผล */
   function tilesReady(cb) {
     if (!tilesAllowed() || lf.failed) return cb(false);
     if (lf.probe === 'ok' && window.L && L.map) return cb(true);
-    (lf.waiters = lf.waiters || []).push(cb);
-    if (lf.probing) return; lf.probing = true;
-    var done = function () { lf.probing = false; var w = lf.waiters || []; lf.waiters = []; var ok = lf.probe === 'ok' && !lf.failed && !!(window.L && L.map); w.forEach(function (f) { f(ok); }); };
-    fetch(OSM_PROBE, { mode: 'cors' }).then(function (r) { lf.probe = r.ok ? 'ok' : 'fail'; if (!r.ok) { lf.failed = true; lf.reason = 'แหล่งแผนที่พื้นหลังปฏิเสธการเรียกใช้ (HTTP ' + r.status + ')'; } })
-      .catch(function () { lf.probe = 'fail'; lf.failed = true; lf.reason = 'เชื่อมต่อแหล่งแผนที่พื้นหลังไม่ได้'; })
-      .then(function () { if (lf.probe !== 'ok' || (window.L && L.map)) return done(); loadLeaflet(done); });
+    lf.waiters.push(cb); if (lf.probing) return; lf.probing = true; var n = ++lf.n;
+    var done = function (why) { if (n !== lf.n) return; lf.probing = false; if (why) tilesFail(why); else lf.probe = 'ok'; var w = lf.waiters; lf.waiters = []; w.forEach(function (f) { f(!why); }); };
+    timed(MAP_WAIT.probe, function (sig) { return fetch(OSM_PROBE, { mode: 'cors', signal: sig }); }).then(function (r) { if (!r.ok) throw { why: 'แหล่งแผนที่พื้นหลังปฏิเสธการเรียกใช้ (HTTP ' + r.status + ')' }; return loadLeaflet(); })
+      .then(function () { done(''); }, function (e) { done(e && e.why || (e && e.code === 'timeout' ? 'แหล่งแผนที่พื้นหลังไม่ตอบภายใน ' + MAP_WAIT.probe / 1000 + ' วินาที' : 'เชื่อมต่อแหล่งแผนที่พื้นหลังไม่ได้')); });
+  }
+  function tilesFail(why) { lf.failed = true; lf.probe = 'fail'; lf.reason = why; lf.at = new Date(); }
+  function tilesReset() { lf.n++; lf.probing = false; lf.waiters = []; lf.failed = false; lf.probe = null; lf.reason = ''; if (lf.map) { lf.map.remove(); lf.map = lf.layer = lf.el = null; } }
+  /* เฝ้าภาพพื้นหลังของแผนที่ที่วาดแล้ว: ทุกครั้งที่เริ่มโหลดชุดภาพ ถ้าครบเวลาแล้วไม่ได้ภาพเลย หรือโหลดจบแล้วล้มทุกภาพ = ใช้ไม่ได้ (ล้มบางภาพใช้ต่อได้) */
+  function tileWatch(layer, fail) {
+    var ok = 0, err = 0, tm = 0, off = false, end = function () { clearTimeout(tm); }, bad = function (why) { setTimeout(function () { if (!off) fail(why); }, 0); };      /* แจ้งหลัง Leaflet ทำเหตุการณ์นั้นจบ เพราะผลคือถอดแผนที่ออก */
+    layer.on('loading', function () { ok = err = 0; end(); tm = setTimeout(function () { if (!ok) bad('ภาพพื้นแผนที่ไม่มาภายใน ' + MAP_WAIT.tiles / 1000 + ' วินาที'); }, MAP_WAIT.tiles); });
+    layer.on('tileload', function () { ok++; end(); }); layer.on('tileerror', function () { err++; }); layer.on('remove', function () { off = true; end(); });
+    layer.on('load', function () { end(); if (!ok && err) bad('โหลดภาพพื้นแผนที่ไม่สำเร็จ'); }); return layer;
   }
   function typeColor(p) { return p.type === V ? C.c3 : C.c2; }
   function renderGoogleMap(box, pts, b) {
@@ -1130,52 +1311,51 @@
     var map = new google.maps.Map(div, { center: { lat: (b.latMin + b.latMax) / 2, lng: (b.lngMin + b.lngMax) / 2 }, zoom: 16, mapTypeControl: false, streetViewControl: false });
     pts.forEach(function (p) {
       var mk = new google.maps.Marker({ position: { lat: p.lat, lng: p.lng }, map: map, title: p.type + ' · ' + p.place + ' · ' + mLabel(p.month), icon: { path: google.maps.SymbolPath.CIRCLE, scale: 7, fillColor: typeColor(p), fillOpacity: .9, strokeColor: '#fff', strokeWeight: 1.5 } });
-      mk.addListener('click', function () { state.sel = p.i; renderMap(); });
+      mk.addListener('click', function () { pickPoint(p.i, 'pin'); });
     });
   }
-  function loadLeaflet(done) {
-    if (window.L && L.map) return done();
-    if (lf.loading) return; lf.loading = true;
-    document.head.appendChild(el('link', { rel: 'stylesheet', href: 'assets/vendor/leaflet.css' }));
-    var sc = document.createElement('script'); sc.src = 'assets/vendor/leaflet.js';
-    sc.onload = function () { lf.loading = false; done(); };
-    sc.onerror = function () { lf.loading = false; lf.failed = true; lf.reason = 'โหลดไลบรารีแผนที่ไม่สำเร็จ'; done(); };
-    document.head.appendChild(sc);
+  function loadLeaflet() {
+    if (window.L && L.map) return Promise.resolve();
+    var add = function (tag, a) { return new Promise(function (ok, no) { var x = el(tag, a); x.onload = ok; x.onerror = function () { x.remove(); no({}); }; document.head.appendChild(x); }); };
+    return timed(MAP_WAIT.lib, function () { return Promise.all([lf.css || add('link', { rel: 'stylesheet', href: 'assets/vendor/leaflet.css' }).then(function () { lf.css = true; }), add('script', { src: 'assets/vendor/leaflet.js' })]); })
+      .then(function () { if (!(window.L && L.map)) throw {}; }).catch(function () { throw { why: 'โหลดไลบรารีแผนที่ไม่สำเร็จ' }; });
   }
   function drawMarkers() { drawMarkersOn(lf); }
-  /* ctx = { map, layer, pts, pick(p) } — ใช้ร่วมกันทั้งแผนที่เต็มหน้าและแผนที่บน Dashboard */
+  /* ctx = { map, layer, pts, pick(p) } — ใช้ร่วมกันทั้งแผนที่เต็มหน้าและแผนที่บน Dashboard · จุดที่เลือกวาดแยกเสมอ ไม่ถูกรวมในวงกลมตัวเลข จึงเห็นว่าเลือกจุดใด
+   * ป้ายของหมุดแสดงชื่อสถานที่เป็นข้อความ */
   function drawMarkersOn(ctx) {
     var map = ctx.map; if (!map) return;
-    var pick = ctx.pick || function (p) { state.sel = p.i; renderMap(); };
+    var pick = ctx.pick || function (p) { pickPoint(p.i, 'pin'); }, cur = null; ctx.single = [];
     if (ctx.layer) ctx.layer.remove(); ctx.layer = L.layerGroup().addTo(map);
     var z = map.getZoom(), cells = {};
-    ctx.pts.forEach(function (p) { var q = map.project([p.lat, p.lng], z), k = Math.floor(q.x / 46) + ':' + Math.floor(q.y / 46); (cells[k] = cells[k] || []).push(p); });
+    var one = function (p) {
+      var sel = p === cur, m = L.circleMarker([p.lat, p.lng], { radius: sel ? 11 : 8, color: sel ? '#14231d' : '#fff', weight: sel ? 3 : 2, fillColor: typeColor(p), fillOpacity: .95, bubblingMouseEvents: false });
+      m.bindTooltip(el('span', { text: p.type + ' · ' + p.place + ' · ' + mLabel(p.month) }), { direction: 'top', offset: [0, -8] }); m.on('click', function () { pick(p); }); m.addTo(ctx.layer); ctx.single.push(p);
+    };
+    ctx.pts.forEach(function (p) { if (p.i === state.sel) { cur = p; return; } var q = map.project([p.lat, p.lng], z), k = Math.floor(q.x / 46) + ':' + Math.floor(q.y / 46); (cells[k] = cells[k] || []).push(p); });
     Object.keys(cells).forEach(function (k) {
       var g = cells[k];
-      if (g.length === 1 || z >= 18) { g.forEach(function (p) {
-        var sel = p.i === state.sel, m = L.circleMarker([p.lat, p.lng], { radius: sel ? 11 : 8, color: sel ? '#14231d' : '#fff', weight: sel ? 3 : 2, fillColor: typeColor(p), fillOpacity: .95 });
-        m.bindTooltip(p.type + ' · ' + p.place + ' · ' + mLabel(p.month), { direction: 'top', offset: [0, -8] });
-        m.on('click', function () { pick(p); }); m.addTo(ctx.layer);
-      }); return; }
+      if (g.length === 1 || z >= 18) { g.forEach(one); return; }
       var lat = 0, lng = 0, nv = 0; g.forEach(function (p) { lat += p.lat; lng += p.lng; if (p.type === V) nv++; });
       var c = L.marker([lat / g.length, lng / g.length], { icon: L.divIcon({ className: 'lf-cl', html: '<b>' + g.length + '</b>', iconSize: [36, 36] }), title: g.length + ' จุด — กดเพื่อขยาย', alt: g.length + ' จุด' });
       c.bindTooltip(g.length + ' จุดบริเวณนี้ · ยานพาหนะ ' + nv + ' · ทั่วไป ' + (g.length - nv) + ' (กดเพื่อขยาย)', { direction: 'top', offset: [0, -16] });
       c.on('click', function () { map.fitBounds(L.latLngBounds(g.map(function (p) { return [p.lat, p.lng]; })).pad(0.4), { maxZoom: 18 }); });
       c.addTo(ctx.layer);
     });
+    if (cur) one(cur);
   }
   var dash = { map: null, layer: null, pts: [], pick: function (p) { state.sel = p.i; go('accident-map'); } };
   /* แผนที่บน Dashboard: แผนที่ถนน/อาคารจริง (OpenStreetMap) เมื่อเปิดผ่าน http(s) — เปิดจากไฟล์ในเครื่องจะบอกเหตุผลและแสดงแผนผังตามพิกัดแทน */
   /* รอบ 12: เริ่มงานหนัก (ไลบรารีแผนที่ + ภาพพื้นหลัง) เมื่อส่วนนั้นใกล้เข้าหน้าจอ — ไม่แย่งเวลาข้อมูลหลักด้านบน · ตัวสังเกตถูกปลดเมื่อเปลี่ยนหน้า */
-  function whenNear(node, fn) {
+  function whenNear(node, fn, margin) {
     if (!window.IntersectionObserver) return fn();
-    var io = new IntersectionObserver(function (es) { if (node.isConnected) node.__seen = true; if (es.some(function (e) { return e.isIntersecting; })) { untrack(function (o) { return o === io; }); fn(); } }, { rootMargin: '400px 0px' });
+    var io = new IntersectionObserver(function (es) { if (node.isConnected) node.__seen = true; if (es.some(function (e) { return e.isIntersecting; })) { untrack(function (o) { return o === io; }); fn(); } }, { rootMargin: (margin || 400) + 'px 0px' });
     io.observe(node); trackObs(io, node);
   }
   function dashMap() {
     var am = mod('accidentMap'), box = el('div', { class: 'dash-map' }), pts = mapPoints();
     if (dash.map) { try { dash.map.remove(); } catch (e) {} dash.map = null; dash.layer = null; }
-    var plan = function (msg) { box.textContent = ''; box.appendChild(el('div', { class: 'map-warn', role: 'status' }, [el('b', { text: msg })])); var w = el('div', { class: 'map-svg map-mini' }); drawPlan(w, pts, am.box); box.appendChild(w); };
+    var plan = function (msg) { box.textContent = ''; box.appendChild(el('div', { class: 'map-warn', role: 'status' }, [el('b', { text: msg })])); var w = el('div', { class: 'map-svg map-mini' }); drawPlan(w, pts, am.box, dash.pick); box.appendChild(w); };
     if (!tilesAllowed()) { plan('เปิดจากไฟล์ในเครื่อง จึงแสดงเป็นแผนผังตามพิกัด — แผนที่ถนนและอาคารจะแสดงเมื่อเปิดผ่านเว็บไซต์ (http/https)'); return box; }
     box.appendChild(el('div', { class: 'lf-map dash map-wait', role: 'status', text: 'กำลังโหลดแผนที่…' }));
     var pp = el('div', { class: 'map-svg map-mini map-print', 'aria-hidden': 'true' }); drawPlan(pp, pts, am.box); box.appendChild(pp);      /* แพตช์ท้าย: ถ้าพิมพ์ก่อนแผนที่โหลด (ยังไม่เลื่อนถึง) พิมพ์แผนผังตามพิกัดแทนกล่องว่าง — แสดงเฉพาะสื่อพิมพ์ ถูกล้างเมื่อแผนที่จริงโหลด */      /* จองความสูงเท่าแผนที่จริง — โหลดภายหลังไม่ดันเนื้อหาเลื่อน */
@@ -1186,27 +1366,29 @@
       var div = el('div', { class: 'lf-map dash', 'aria-label': 'แผนที่จุดเกิดอุบัติเหตุ (OpenStreetMap) — ใช้ปุ่ม + − เพื่อย่อขยาย' }); box.appendChild(div);
       var touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches), b = am.box;
       dash.map = L.map(div, { scrollWheelZoom: false, zoomSnap: 0.5, dragging: !touch }).fitBounds([[b.latMin, b.lngMin], [b.latMax, b.lngMax]]);
-      dash.map.attributionControl.setPrefix(false); osmLayer().addTo(dash.map);
-      dash.pts = pts; dash.map.on('zoomend', function () { drawMarkersOn(dash); }); drawMarkersOn(dash);
+      dash.map.attributionControl.setPrefix(false); tileWatch(osmLayer(), function (why) { tilesFail(why); dash.map.remove(); dash.map = dash.layer = null; plan(why + ' — แสดงแผนผังตามพิกัดแทน'); }).addTo(dash.map);
+      dash.pts = pts.filter(geoOk); dash.map.on('zoomend', function () { drawMarkersOn(dash); }); drawMarkersOn(dash);
       if (touch) box.appendChild(el('p', { class: 'map-cap', text: 'ใช้สองนิ้วเพื่อย่อ/ขยาย · เปิดแผนที่เต็มเพื่อเลื่อนดูและเปิดรายชื่อจุด' }));
     }, 0); }); });
     return box;
   }
   function drawLeaflet(box, pts, b) {
     lf.pts = pts;
-    if (!lf.el) lf.el = el('div', { class: 'lf-map', 'aria-label': 'แผนที่จุดเกิดอุบัติเหตุ (OpenStreetMap) — ใช้ปุ่มลูกศรเลื่อนแผนที่ ปุ่ม + − เพื่อย่อขยาย' });
-    box.appendChild(lf.el);
+    if (!lf.el) lf.el = el('div', { class: 'lf-map', 'aria-label': 'แผนที่จุดเกิดอุบัติเหตุ (OpenStreetMap) — ใช้ปุ่มลูกศรเลื่อนแผนที่ ปุ่ม + − เพื่อย่อขยาย ทุกจุดมีในรายการถัดจากแผนที่' });
+    if (lf.el.parentNode !== box) { box.textContent = ''; box.appendChild(lf.el); }
     if (!lf.map) {
-      lf.map = L.map(lf.el, { scrollWheelZoom: false, zoomSnap: 0.5 }).fitBounds([[b.latMin, b.lngMin], [b.latMax, b.lngMax]]);
+      lf.map = L.map(lf.el, { scrollWheelZoom: false, zoomSnap: 0.5 }); campusView(lf.map, b);
       lf.map.attributionControl.setPrefix(false);
-      var tl = osmLayer().addTo(lf.map);
-      tl.on('tileload', function () { lf.ok++; });
-      tl.on('tileerror', function () { lf.err++; if (!lf.ok && lf.err >= 4 && !lf.failed) { lf.failed = true; lf.reason = 'โหลดแผนที่พื้นหลัง (OpenStreetMap) ไม่สำเร็จ'; renderMap(); } });
+      tileWatch(osmLayer(), function (why) { tilesFail(why); lf.map.remove(); lf.map = lf.layer = lf.el = null; renderMap(); }).addTo(lf.map);
       lf.map.on('zoomend', drawMarkers);
+      lf.map.on('click', function (e) { nearPick(lf.single, function (p) { return lf.map.latLngToContainerPoint([p.lat, p.lng]).distanceTo(e.containerPoint); }); });
     } else setTimeout(function () { if (lf.map) lf.map.invalidateSize(); }, 0);
-    drawMarkers();
+    drawMarkers(); if (MP.focus) { MP.focus = false; lf.el.focus({ preventScroll: true }); }
   }
-  function drawPlan(box, pts, b) {
+  /* นิ้วแตะพลาดหมุดเล็กน้อย: เลือกหมุดที่ใกล้ที่สุดในระยะ 24 พิกเซล (หมุดกว้าง 16 พิกเซล เล็กกว่าปลายนิ้ว) */
+  function nearPick(list, dist, pick) { var best = null, bd = 24; list.forEach(function (p) { var d = dist(p); if (d <= bd) { bd = d; best = p; } }); if (best) (pick || function (p) { pickPoint(p.i, 'pin'); })(best); }
+  /* แผนผัง: วาดเฉพาะจุดที่อยู่ในกรอบ (จุดนอกกรอบและพิกัดใช้ไม่ได้แจ้งในหน้าและรายการ) · pick = ผลเมื่อกดจุด ค่าเริ่มต้นคือเลือกจุดในหน้า #accident-map */
+  function drawPlan(box, pts, b, pick) {
     var W = 500, H = 640, pad = 18, i;
     var px = function (lng) { return pad + (W - 2 * pad) * (lng - b.lngMin) / (b.lngMax - b.lngMin); }, py = function (lat) { return pad + (H - 2 * pad) * (b.latMax - lat) / (b.latMax - b.latMin); };
     var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'group', 'aria-label': 'แผนผังจุดเกิดอุบัติเหตุภายในวิทยาเขตศาลายา' });
@@ -1215,56 +1397,136 @@
     root.appendChild(svg('line', { x1: pad + 6, x2: pad + 6 + sb, y1: H - pad - 8, y2: H - pad - 8, stroke: 'currentColor', 'stroke-width': 2 }));
     root.appendChild(svg('text', { class: 'rl', x: pad + 6, y: H - pad - 14, style: 'font-size:11px', text: '500 ม.' }));
     root.appendChild(svg('text', { class: 'rl', x: W - pad - 6, y: pad + 16, 'text-anchor': 'end', style: 'font-weight:600', text: 'N ↑' }));
-    pts.filter(function (p) { return !p.outOfCampusBox; }).forEach(function (p) {
-      var c = svg('circle', { cx: px(p.lng), cy: py(p.lat), r: 7, fill: typeColor(p), 'fill-opacity': .85, tabindex: 0, role: 'button', 'aria-label': p.type + ' ' + p.place + ' ' + mLabel(p.month), class: p.i === state.sel ? 'sel' : '',
-        onclick: function () { state.sel = p.i; renderMap(); }, onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); state.sel = p.i; renderMap(); } } });
-      c.appendChild(svg('title', { text: p.type + ' · ' + p.place + ' · ' + mLabel(p.month) })); root.appendChild(c);
+    var go1 = pick || function (p) { pickPoint(p.i, 'pin'); }, on = pts.filter(function (p) { return inBox(p, b); }).sort(function (a, c) { return (a.i === state.sel) - (c.i === state.sel); });
+    on.forEach(function (p) {
+      var sel = p.i === state.sel, c = svg('circle', { cx: px(p.lng), cy: py(p.lat), r: sel ? 10 : 7, fill: typeColor(p), 'fill-opacity': .85, tabindex: 0, role: 'button', 'data-i': p.i, 'aria-label': p.type + ' ' + p.place + ' ' + mLabel(p.month), class: sel ? 'sel' : '',
+        onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go1(p); } } });
+      c.__p = p; c.appendChild(svg('title', { text: p.type + ' · ' + p.place + ' · ' + mLabel(p.month) })); root.appendChild(c);
+    });
+    root.addEventListener('click', function (e) {
+      var m = root.getScreenCTM(), hit = e.target.__p || (e.target.parentNode && e.target.parentNode.__p); if (hit && !e.clientX && !e.clientY) { go1(hit); return; }      /* โปรแกรมอ่านหน้าจอสั่งกดโดยไม่มีตำแหน่ง */
+      if (m) nearPick(on, function (p) { return Math.hypot(m.a * px(p.lng) + m.e - e.clientX, m.d * py(p.lat) + m.f - e.clientY); }, go1);
     });
     box.appendChild(root);
   }
   function mapPoints() { var am = mod('accidentMap'); if (!am) return []; return am.points.map(function (p, i) { p.i = i; return p; }).filter(function (p) { return inRange(p.month) && (state.mapType === 'all' || p.type === state.mapType); }); }
+  /* วาดหน้าแผนที่ใหม่ทั้งชุดเมื่อช่วงเดือน ประเภท หรือรูปแบบแผนที่เปลี่ยน — การเลือกจุดใช้ pickPoint ซึ่งไม่สร้างรายการใหม่ ตำแหน่งเลื่อนและ focus จึงไม่หาย */
   function renderMap() {
-    var am = mod('accidentMap'), tools = $('mapTools'), box = $('mapSvg'), list = $('mapList'), cap = $('mapCap'); if (!box) return;
-    tools.textContent = ''; box.textContent = ''; list.textContent = '';
-    if (!am) { box.appendChild(el('div', { class: 'empty', text: 'ยังเชื่อมต่อข้อมูลพิกัดไม่ได้' })); return; }
-    var b = am.box, pts = mapPoints(), mode = mapMode(), campus = 'https://www.google.com/maps/@' + ((b.latMin + b.latMax) / 2) + ',' + ((b.lngMin + b.lngMax) / 2) + ',16z';
-    [['all', 'ทุกประเภท'], [V, 'ยานพาหนะ'], [G, 'ทั่วไป']].forEach(function (o) { tools.appendChild(el('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.mapType === o[0]), text: o[1], onclick: function () { state.mapType = o[0]; state.sel = -1; renderMap(); } })); });
-    if (mode !== 'google' && tilesAllowed()) tools.appendChild(el('span', { class: 'seg', role: 'group', 'aria-label': 'รูปแบบแผนที่', style: 'margin-left:auto' }, [['osm', 'แผนที่'], ['plan', 'แผนผัง']].map(function (o) {
-      return el('button', { type: 'button', 'aria-pressed': String(mode === o[0]), text: o[1], onclick: function () { state.mapView = o[0]; if (o[0] === 'osm') { lf.failed = false; lf.err = 0; lf.probe = null; if (lf.map) { lf.map.remove(); lf.map = null; lf.el = null; lf.ok = 0; } } renderMap(); } }); })));
-    if (lf.failed && state.mapView !== 'plan') box.appendChild(el('div', { class: 'map-warn', role: 'status' }, [el('b', { text: (lf.reason || 'โหลดแผนที่ไม่สำเร็จ') + ' — แสดงแผนผังตามพิกัดจริงแทน' }),
-      el('span', { text: 'จุดและจำนวนยังเป็นข้อมูลจริงชุดเดิม กด “แผนที่” เพื่อลองโหลดใหม่ หรือเปิดแผนที่ต้นทาง' }),
-      el('span', { class: 'btns' }, [extBtn('เปิดบริเวณวิทยาเขตใน Google Maps', campus, true), SYS['dashboard-ai'] ? extBtn('เปิดแผนที่ใน Dashboard AI เดิม', SYS['dashboard-ai'].links[0].url, true) : null])]));
-    if (mode === 'google') renderGoogleMap(box, pts, b);
-    else if (mode === 'plan') drawPlan(box, pts, b);
-    else if (lf.probe === 'ok' && window.L && L.map) drawLeaflet(box, pts, b);
-    else { box.appendChild(el('div', { class: 'empty', role: 'status', text: 'กำลังโหลดแผนที่…' })); tilesReady(function () { setTimeout(renderMap, 0); }); }
-    box.appendChild(el('div', { class: 'legend' }, [el('span', {}, [el('i', { style: 'background:' + C.c3 }), V]), el('span', {}, [el('i', { style: 'background:' + C.c2 }), G]),
-      mode === 'osm' ? el('span', {}, [el('i', { style: 'background:var(--brand-d);border-radius:50%' }), 'วงกลมตัวเลข = หลายจุดใกล้กัน']) : null]));
-    if (cap) cap.textContent = mode === 'osm' ? 'ชี้หรือแตะจุดเพื่อดูประเภท สถานที่ และเดือน · กดวงกลมตัวเลขเพื่อขยาย · ลากเพื่อเลื่อน ปุ่ม + − เพื่อย่อขยาย'
-      : mode === 'plan' ? 'แผนผังตามพิกัด (ทิศเหนืออยู่ด้านบน) — กดจุดเพื่อดูตำแหน่งและเปิดใน Google Maps' : 'Google Maps — กดจุดเพื่อดูตำแหน่ง';
-    if (mode === 'plan' && !tilesAllowed()) box.insertBefore(el('div', { class: 'map-warn', role: 'status' }, [el('b', { text: 'เปิดจากไฟล์ในเครื่อง จึงแสดงเป็นแผนผังตามพิกัด' }), el('span', { text: 'แผนที่ถนนและอาคารจะแสดงเมื่อเปิดผ่านเว็บไซต์ (http/https)' })]), box.firstChild);
-    var out = pts.filter(function (p) { return p.outOfCampusBox; }).length;
-    var note = $('mapNote'); if (note) note.textContent = num(pts.length) + ' จุดในช่วง ' + rangeText() + (out ? ' (อยู่นอกวิทยาเขต ' + out + ' จุด ควรตรวจพิกัด)' : '') + ' · อัปเดต ' + dLabel(am.updated);
-    var det = $('mapDetail'), sel = am.points[state.sel], emb = $('mapEmbed'); det.textContent = ''; emb.textContent = ''; emb.hidden = true;
-    if (sel && pts.indexOf(sel) >= 0) {
-      det.appendChild(el('div', {}, [el('strong', { text: sel.place })]));
-      det.appendChild(el('div', { text: sel.type + ' · ' + mFull(sel.month) + ' · พิกัด ' + sel.lat.toFixed(6) + ', ' + sel.lng.toFixed(6) + (sel.outOfCampusBox ? ' (อยู่นอกกรอบวิทยาเขต ควรตรวจสอบ)' : '') }));
-      det.appendChild(el('a', { class: 'btn', href: mapsUrl(sel), target: '_blank', rel: 'noopener' }, ['เปิดตำแหน่งนี้ใน Google Maps', ic('ext', 15)]));
-      if (mode === 'plan' && CFG.allowMapEmbed && !window.__HUB_PREVIEW__) { emb.hidden = false; emb.appendChild(el('iframe', { title: 'Google Maps: ' + sel.place, loading: 'lazy', referrerpolicy: 'no-referrer', src: 'https://www.google.com/maps?q=' + sel.lat + ',' + sel.lng + '&z=17&output=embed' })); }
-    } else det.appendChild(el('div', { text: 'เลือกจุดบนแผนที่หรือในตาราง เพื่อดูตำแหน่งและเปิดใน Google Maps' }));
-    var byPlace = {}; pts.forEach(function (p) { byPlace[p.place] = (byPlace[p.place] || 0) + 1; });
-    var top = Object.keys(byPlace).sort(function (x, y) { return byPlace[y] - byPlace[x]; }).slice(0, 3).filter(function (k2) { return byPlace[k2] > 1; });
-    if (top.length) det.appendChild(el('div', { class: 'src', text: 'จุดที่เกิดซ้ำมากที่สุดในช่วงนี้: ' + top.map(function (k2) { return k2 + ' ' + byPlace[k2] + ' ครั้ง'; }).join(' · ') }));
-    list.appendChild(el('thead', {}, [el('tr', {}, [el('th', { text: 'เดือน' }), el('th', { text: 'ประเภท / สถานที่' }), el('th', { text: 'แผนที่' })])]));
-    var tb = el('tbody');
-    pts.slice().sort(function (a, c) { return a.month < c.month ? 1 : a.month > c.month ? -1 : 0; }).forEach(function (p) {
-      tb.appendChild(el('tr', { class: p.i === state.sel ? 'sel' : '' }, [el('td', { text: mLabel(p.month) }),
-        el('td', {}, [el('span', { class: 'dot', style: 'background:' + typeColor(p) }), el('button', { type: 'button', class: 'linkish', text: p.place + (p.outOfCampusBox ? ' (นอกกรอบ)' : ''),
-          onclick: function () { state.sel = p.i; if (lf.map && mapMode() === 'osm') lf.map.setView([p.lat, p.lng], Math.max(lf.map.getZoom(), 17)); renderMap(); } })]),
-        el('td', {}, [el('a', { href: mapsUrl(p), target: '_blank', rel: 'noopener', 'aria-label': 'เปิด ' + p.place + ' ใน Google Maps', text: 'เปิด' })])]));
+    var am = mod('accidentMap'), box = $('mapSvg'); if (!box || !am) return;
+    var pts = mapPoints(), mode = mapMode(); if (!pts.some(function (p) { return p.i === state.sel; })) state.sel = -1;
+    mapCanvas(am, pts, mode, box); mapTools(am, mode); mapWords(am, pts); mapDetail(am, pts); mapDup(pts); mapRows(am, pts);
+  }
+  function typeName(t) { return t === V ? 'ยานพาหนะ' : t === G ? 'ทั่วไป' : t; }
+  function mapTools(am, mode) {
+    var t = $('mapTools'), n = { all: 0 }, gap = mapGap(am); am.points.forEach(function (p) { if (inRange(p.month)) { n.all++; n[p.type] = (n[p.type] || 0) + 1; } });
+    if (!t.firstChild) {
+      t.appendChild(el('div', { class: 'map-types', role: 'group', 'aria-label': 'ประเภทอุบัติเหตุ' }, [['all', 'ทุกประเภท'], [V, 'ยานพาหนะ'], [G, 'ทั่วไป']].map(function (o) {
+        return el('button', { type: 'button', class: 'chip', 'data-t': o[0], onclick: function () { state.mapType = o[0]; renderMap(); } }, [o[0] === 'all' ? null : el('i', { class: 'dot', style: 'background:' + typeColor({ type: o[0] }) }), o[1] + ' ', el('b')]); })));
+      if (mode !== 'google' && tilesAllowed()) t.appendChild(el('div', { class: 'seg', role: 'group', 'aria-label': 'รูปแบบแผนที่' }, [['osm', 'แผนที่'], ['plan', 'แผนผัง']].map(function (o) {
+        return el('button', { type: 'button', 'data-v': o[0], text: o[1], onclick: function () { if (o[0] === 'osm' && lf.failed) { mapRetry(); return; } state.mapView = o[0]; MP.late = false; renderMap(); } }); })));
+    }
+    [].forEach.call(t.querySelectorAll('[data-t]'), function (b) { var k = b.getAttribute('data-t'); b.setAttribute('aria-pressed', String(state.mapType === k)); b.querySelector('b').textContent = gap ? '–' : num(n[k] || 0); });
+    [].forEach.call(t.querySelectorAll('[data-v]'), function (b) { b.setAttribute('aria-pressed', String((MP.view === 'osm' || MP.view === 'wait') === (b.getAttribute('data-v') === 'osm'))); });
+  }
+  /* แผนที่ → ถ้ายังไม่พร้อมแสดงที่ว่างเท่าขนาดจริง → เกิน MAP_WAIT.slow แสดงแผนผังชุดเดียวกันระหว่างรอ → พร้อมแล้วสลับให้เอง เว้นแต่ผู้ใช้เริ่มกดดูแผนผังไปแล้ว (ให้กดเปิดเอง) */
+  function mapCanvas(am, pts, mode, box) {
+    var b = am.box, ok = pts.filter(geoOk), plan = function () { MP.view = 'plan'; box.textContent = ''; drawPlan(box, pts, b); }; $('mapHome').hidden = true;
+    if (mode === 'google') { MP.view = 'google'; mapMsg(''); box.textContent = ''; renderGoogleMap(box, ok, b); return; }
+    if (mode === 'plan') { clearTimeout(MP.slow); MP.late = false; plan(); mapMsg(!tilesAllowed() ? 'file' : lf.failed && state.mapView !== 'plan' ? 'fail' : ''); return; }
+    if (lf.probe === 'ok' && window.L && L.map && !(MP.late && MP.touched && !MP.asked)) { clearTimeout(MP.slow); MP.late = MP.asked = false; MP.view = 'osm'; mapMsg(''); $('mapHome').hidden = false; drawLeaflet(box, ok, b); return; }
+    if (MP.late) { plan(); return; }
+    var n = ++MP.n, live1 = function () { return n === MP.n && box.isConnected; }; MP.view = 'wait'; mapMsg(''); box.textContent = ''; box.appendChild(el('div', { class: 'lf-map map-wait', role: 'status', text: 'กำลังโหลดแผนที่…' }));
+    clearTimeout(MP.slow); MP.slow = setTimeout(function () { if (!live1()) return; MP.late = true; MP.touched = false; mapMsg('slow'); renderMap(); }, MAP_WAIT.slow);
+    mapAwait();
+  }
+  function mapAwait() { var m = MP; tilesReady(function (ok) { setTimeout(function () { if (m !== MP || !$('mapSvg')) return; if (ok && MP.late && MP.touched && !MP.asked) { mapMsg('ready'); return; } MP.late = false; MP.asked = MP.asked && ok; renderMap(); }, 0); }); }
+  function mapRetry() {      /* กดลองใหม่: คงแผนผังกับรายการไว้ระหว่างรอ แล้วเปิดแผนที่เมื่อพร้อม */
+    if (lf.probing && MP.asked) return; tilesReset(); state.mapView = 'auto'; clearTimeout(MP.slow); MP.n++; MP.late = MP.asked = true; MP.tried = true; mapMsg('again'); renderMap(); mapAwait();
+  }
+  function mapMsg(k) {
+    var h = $('mapMsg'), key = k + (k === 'fail' ? +lf.at : ''); if (!h || h.getAttribute('data-k') === key) return; h.setAttribute('data-k', key); var had = h.contains(document.activeElement);
+    if (!k) { h.textContent = ''; MP.focus = had; return; }      /* ปุ่มลองใหม่หายไปเมื่อแผนที่มา → ย้าย focus ไปที่แผนที่ */
+    var am = mod('accidentMap').box, SAME = 'จุดและรายการเป็นชุดเดิม', at = MP.tried && lf.at ? ' (ลองล่าสุด ' + lf.at.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' น.)' : '';
+    var T = { file: ['เปิดจากไฟล์ในเครื่อง จึงแสดงเป็นแผนผังตามพิกัด', 'แผนที่ถนนและอาคารจะแสดงเมื่อเปิดผ่านเว็บไซต์ (http/https)'], slow: ['พื้นแผนที่โหลดช้า', 'ระหว่างรอแสดงแผนผังตามพิกัด ' + SAME],
+      ready: ['พื้นแผนที่พร้อมแล้ว', ''], again: ['กำลังลองโหลดแผนที่ใหม่…', SAME], fail: [(lf.reason || 'โหลดแผนที่ไม่สำเร็จ') + at, 'แสดงแผนผังตามพิกัดแทน ' + SAME] }[k];
+    var btn = k === 'file' ? null : el('button', { type: 'button', class: 'btn', text: k === 'ready' ? 'เปิดแผนที่' : k === 'again' ? 'กำลังลองใหม่…' : 'ลองโหลดแผนที่ใหม่', 'aria-disabled': k === 'again' ? 'true' : null, onclick: function () { if (k === 'again') return; if (k === 'ready') { MP.late = false; renderMap(); } else mapRetry(); } });
+    h.textContent = ''; h.appendChild(el('div', { class: 'map-warn', role: 'status' }, [el('b', { text: T[0] }), T[1] ? el('span', { text: T[1] }) : null,
+      btn ? el('span', { class: 'btns' }, [btn, k === 'fail' ? extBtn('เปิดบริเวณวิทยาเขตใน Google Maps', 'https://www.google.com/maps/@' + ((am.latMin + am.latMax) / 2) + ',' + ((am.lngMin + am.lngMax) / 2) + ',16z', true) : null]) : null]));
+    if (had && btn) btn.focus({ preventScroll: true });
+  }
+  /* ช่วงที่ไฟล์สรุปมี: เดือนแรกที่มีจุด ถึงเวลาที่บันทึกรายงานล่าสุดในไฟล์ — ช่วงที่เลือกอยู่นอกนี้ = ไม่มีข้อมูล ไม่ใช่ 0 */
+  function mapGap(am) {
+    var a = state.from || MONTHS[0], z = state.to || MONTHS[MONTHS.length - 1], first = am.points.reduce(function (m, p) { return !m || p.month < m ? p.month : m; }, ''), last = String(am.updated || '').slice(0, 7);
+    if (last && a > last) return 'ไฟล์สรุปมีถึงรายงานที่บันทึก ' + dLabel(am.updated) + ' จึงยังไม่มีจุดของช่วงที่เลือก ไม่ได้แปลว่าไม่มีอุบัติเหตุ';
+    if (first && z < first) return 'ไฟล์สรุปเริ่มที่ ' + mFull(first) + ' จึงไม่มีจุดของช่วงที่เลือก ไม่ได้แปลว่าไม่มีอุบัติเหตุ';
+    return '';
+  }
+  function pointLinks(list) { return [].concat.apply([], list.map(function (p, i) { return [i ? ', ' : '', el('button', { type: 'button', class: 'linkish map-link', text: p.place || 'ไม่ระบุสถานที่', onclick: function () { pickPoint(p.i, 'row'); rowShow(); } })]; })); }
+  function mapWords(am, pts) {
+    var b = am.box, note = $('mapNote'), cap = $('mapCap'), out = pts.filter(function (p) { return geoOk(p) && !inBox(p, b); }), bad = pts.filter(function (p) { return !geoOk(p); }), osm = MP.view === 'osm' || MP.view === 'google', gap = mapGap(am);
+    note.textContent = ''; [el('b', { text: gap ? 'ยังไม่มีข้อมูลจุดของช่วงนี้' : num(pts.length) + ' จุด' }), ' · ไฟล์สรุป บันทึกถึง ' + dLabel(am.updated) + ' ไม่ใช่ข้อมูลสด · ', el('a', { href: '#traffic', text: 'ดูเหตุล่าสุดที่รายงานเหตุการณ์' })].forEach(function (x) { note.appendChild(typeof x === 'string' ? document.createTextNode(x) : x); });
+    cap.textContent = ''; if (MP.view === 'wait' || !pts.length) return;
+    var line = function (kids) { cap.appendChild(el('p', {}, kids)); };
+    line([osm ? 'วงกลมตัวเลข = หลายจุดใกล้กัน กดเพื่อขยาย' : 'แผนผังตามพิกัด ทิศเหนืออยู่ด้านบน แสดง ' + num(pts.length - out.length - bad.length) + ' จาก ' + num(pts.length) + ' จุด']);
+    if (out.length) line(['นอกกรอบวิทยาเขต ' + num(out.length) + ' จุด ' + (osm ? 'กดเพื่อไปยังจุด: ' : 'อยู่ในรายการแต่ไม่อยู่บนแผนผัง: ')].concat(pointLinks(out)));
+    if (bad.length) line(['พิกัดใช้ไม่ได้ ' + num(bad.length) + ' จุด อยู่ในรายการแต่วาดไม่ได้: '].concat(pointLinks(bad)));
+  }
+  function gmLink(p, cls) { return el('a', { class: cls, href: mapsUrl(p), target: '_blank', rel: 'noopener', 'aria-label': 'เปิด Google Maps: ' + p.place + ' ' + mLabel(p.month) + ' (แท็บใหม่)' }, ['เปิด Google Maps', ic('ext', 14)]); }
+  /* จุดนี้แสดงบนภาพที่เห็นอยู่ได้หรือไม่ ('' = ได้) */
+  function noDraw(p, b) { return !geoOk(p) ? 'พิกัดใช้ไม่ได้' : MP.view === 'plan' && !inBox(p, b) ? 'ไม่อยู่บนแผนผัง' : ''; }
+  function mapDetail(am, pts) {
+    var d = $('mapDetail'), emb = $('mapEmbed'), p = am.points[state.sel], b = am.box; d.textContent = ''; emb.textContent = ''; emb.hidden = true; d.classList.toggle('none', !p);
+    if (!p) {
+      d.appendChild(el('p', { text: pts.length ? 'แตะหมุดหรือเลือกจากรายการ เพื่อดูรายละเอียดของจุด' : mapGap(am) || 'ไม่มีจุด' + (state.mapType === 'all' ? '' : 'ประเภท' + typeName(state.mapType)) + 'ในช่วงที่เลือก' }));
+      if (!pts.length && (state.from !== MONTHS[0] || state.to !== MONTHS[MONTHS.length - 1])) d.appendChild(el('div', { class: 'btns' }, [el('button', { type: 'button', class: 'btn', text: 'ดูทุกเดือนที่มีข้อมูล', onclick: function () {      /* ช่วงเดือนที่ติดมาจากหน้าอื่น (เช่นการ์ดเดือนนี้) อาจอยู่นอกไฟล์สรุป */
+        state.want = null; state.linkOff = location.hash; state.from = MONTHS[0]; state.to = MONTHS[MONTHS.length - 1]; route(true); var k = document.querySelector('.ph .ctrls button'); if (k) k.focus({ preventScroll: true }); } })]));
+      return;
+    }
+    var ok = geoOk(p), miss = noDraw(p, b), near = pts.filter(function (q) { return q !== p && ((p.place && q.place === p.place) || (ok && geoOk(q) && metres(p, q) <= 25)); });
+    d.appendChild(el('h2', { class: 'md-t', text: p.place || 'ไม่ระบุสถานที่' }));
+    d.appendChild(el('p', { class: 'md-s' }, [el('i', { class: 'dot', style: 'background:' + typeColor(p) }), typeName(p.type) + ' · เกิดเหตุ ' + mFull(p.month)]));
+    d.appendChild(el('p', { class: 'md-c', text: ok ? 'พิกัด ' + p.lat.toFixed(6) + ', ' + p.lng.toFixed(6) : 'พิกัดที่บันทึก: ' + [p.lat, p.lng].map(function (x) { return x == null || x === '' ? '(ว่าง)' : String(x); }).join(', ') }));
+    if (!ok) d.appendChild(el('p', { class: 'md-w', text: 'พิกัดนี้ใช้ไม่ได้ จึงแสดงบนแผนที่และแผนผังไม่ได้ ควรตรวจที่ชีทต้นทาง' }));
+    else if (!inBox(p, b)) d.appendChild(el('p', { class: 'md-w', text: 'อยู่นอกกรอบวิทยาเขต' + (miss ? ' จึงไม่อยู่บนแผนผัง' : '') + ' ควรตรวจพิกัดที่ชีทต้นทาง' }));
+    if (ok) d.appendChild(el('div', { class: 'btns' }, [miss ? null : el('button', { type: 'button', class: 'btn', text: 'ดูจุดบนแผนที่', onclick: function () { pickPoint(p.i, 'row'); } }), gmLink(p, 'btn sec')]));
+    if (near.length) d.appendChild(el('div', { class: 'md-n' }, [el('p', { text: 'อีก ' + num(near.length) + ' รายการที่ชื่อตรงกันหรือห่างไม่เกิน 25 เมตร' })].concat(near.map(function (q) { return el('button', { type: 'button', class: 'chip', onclick: function () { pickPoint(q.i, 'row'); rowShow(); } }, [el('i', { class: 'dot', style: 'background:' + typeColor(q) }), (q.place || 'ไม่ระบุสถานที่') + ' · ' + mLabel(q.month)]); }))));
+    if (ok && MP.view === 'plan' && CFG.allowMapEmbed && !window.__HUB_PREVIEW__) { emb.hidden = false; emb.appendChild(el('iframe', { title: 'Google Maps: ' + p.place, loading: 'lazy', referrerpolicy: 'no-referrer', src: 'https://www.google.com/maps?q=' + p.lat + ',' + p.lng + '&z=17&output=embed' })); }
+  }
+  /* สถานที่ที่มีรายงานซ้ำ: นับจากชื่อที่บันทึกตรงกันเท่านั้น กดแล้วเลือกรายงานล่าสุดของสถานที่นั้น และแผนที่ขยายให้เห็นทุกจุดของสถานที่ */
+  function mapDup(pts) {
+    var h = $('mapDup'), n = {}, cur = mod('accidentMap').points[state.sel]; h.textContent = ''; pts.forEach(function (p) { if (p.place) (n[p.place] = n[p.place] || []).push(p); });
+    var k = Object.keys(n).filter(function (x) { return n[x].length > 1; }).sort(function (a, c) { return n[c].length - n[a].length || (a < c ? -1 : 1); }), top = k.slice(0, 6); h.hidden = !k.length; if (!k.length) return;
+    h.appendChild(el('p', { id: 'mapDupT', text: 'สถานที่ที่มีรายงานซ้ำ' + (k.length > top.length ? ' (แสดง ' + top.length + ' จาก ' + num(k.length) + ' แห่ง)' : '') }));
+    h.appendChild(el('div', { class: 'md-chips', role: 'group', 'aria-labelledby': 'mapDupT' }, top.map(function (x) { return el('button', { type: 'button', class: 'chip', 'data-place': x, 'aria-pressed': String(!!cur && cur.place === x), onclick: function () {
+      pickPoint(n[x].reduce(function (a, p) { return p.month > a.month ? p : a; }).i, 'dup'); rowShow(); } }, [x + ' ', el('b', { text: num(n[x].length) + ' ครั้ง' })]); })));
+  }
+  function mapRows(am, pts) {
+    var w = $('mapList'), b = am.box, by = {}, key = [state.from, state.to, state.mapType].join('|');
+    var far = function (li, p) { var miss = noDraw(p, b), x = li.querySelector('.ml-t span'), k = li.querySelector('button'), nm = (p.place || 'ไม่ระบุสถานที่') + ' ' + mLabel(p.month), t = miss ? 'ดูรายละเอียด' : 'ดูจุดบนแผนที่'; x.lastChild.textContent = typeName(p.type) + (geoOk(p) && !inBox(p, b) ? ' · นอกกรอบวิทยาเขต' : '') + (miss ? ' · ' + miss : ''); k.textContent = t; k.setAttribute('aria-label', t + ': ' + nm); return li; };
+    if (w.getAttribute('data-k') === key && w.firstChild) { [].forEach.call(w.querySelectorAll('li[data-far]'), function (li) { far(li, am.points[+li.getAttribute('data-i')]); }); return; }      /* ตัวกรองเดิม: คงรายการ ตำแหน่งเลื่อน และ focus ปรับเฉพาะแถวที่ผลขึ้นกับแผนที่/แผนผัง */
+    w.setAttribute('data-k', key); w.textContent = ''; w.scrollTop = 0; w.hidden = !pts.length; if (!pts.length) return;      /* ไม่มีจุด: เหตุผลและปุ่มอยู่ในช่องรายละเอียดใต้แผนที่ */
+    pts.forEach(function (p) { (by[p.month] = by[p.month] || []).push(p); });
+    Object.keys(by).sort().reverse().forEach(function (m) {
+      w.appendChild(el('h3', { class: 'ml-m' }, [mFull(m), el('span', { text: num(by[m].length) + ' จุด' })]));
+      w.appendChild(el('ul', { class: 'ml' }, by[m].map(function (p) {
+        return far(el('li', { 'data-i': p.i, 'data-far': inBox(p, b) ? null : '1', class: p.i === state.sel ? 'sel' : '', 'aria-current': p.i === state.sel ? 'true' : null, onclick: function (e) { if (!e.target.closest('a,button')) pickPoint(p.i, 'row'); } }, [
+          el('div', { class: 'ml-t' }, [el('b', { text: p.place || 'ไม่ระบุสถานที่' }), el('span', {}, [el('i', { class: 'dot', style: 'background:' + typeColor(p) }), ' '])]),
+          el('div', { class: 'ml-b' }, [el('button', { type: 'button', class: 'linkish map-link', onclick: function () { pickPoint(p.i, 'row'); } }), geoOk(p) ? gmLink(p, 'map-link') : null])]), p);
+      })));
     });
-    if (!pts.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 3, class: 'empty', text: 'ไม่มีจุดในช่วงที่เลือก' })]));
-    list.appendChild(tb);
+  }
+  function rowShow() { var w = $('mapList'), r = w && w.querySelector('li.sel'); if (!r || w.scrollHeight <= w.clientHeight + 1) return; var a = r.getBoundingClientRect(), c = w.getBoundingClientRect(); w.scrollTop += a.top - c.top - Math.max(40, (c.height - a.height) / 2); }
+  /* เลือกจุด (จากหมุด แถว หรือสถานที่ซ้ำ): หมุด แถว และรายละเอียดชี้รายการเดียวกันเสมอ · from: pin = เลื่อนรายการไปที่แถว · row = พาแผนที่ไปที่จุด · dup = ให้เห็นทุกจุดของสถานที่นั้น */
+  function pickPoint(i, from) {
+    var am = mod('accidentMap'), pts = mapPoints(), p = am && am.points[i]; if (!p || !$('mapSvg') || pts.indexOf(p) < 0) return; state.sel = i; if (MP.view !== 'osm') MP.touched = true;
+    var g = (from === 'dup' ? pts.filter(function (q) { return q.place === p.place; }) : [p]).filter(geoOk);
+    if (from !== 'pin' && MP.view === 'osm' && lf.map && g.length) { if (g.length === 1) lf.map.setView([g[0].lat, g[0].lng], Math.max(lf.map.getZoom(), 17), { animate: !calmMap() }); else lf.map.fitBounds(L.latLngBounds(g.map(function (q) { return [q.lat, q.lng]; })).pad(0.4), { maxZoom: 18, animate: !calmMap() }); }
+    if (MP.view === 'osm') drawMarkers(); else if (MP.view === 'plan') { var f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#mapSvg circle'); $('mapSvg').textContent = ''; drawPlan($('mapSvg'), pts, am.box); if (f) { var c = $('mapSvg').querySelector('circle.sel'); if (c) c.focus({ preventScroll: true }); } }
+    [].forEach.call($('mapList').querySelectorAll('li'), function (r) { var on = +r.getAttribute('data-i') === i; r.classList.toggle('sel', on); if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); });
+    [].forEach.call($('mapDup').querySelectorAll('[data-place]'), function (x) { x.setAttribute('aria-pressed', String(x.getAttribute('data-place') === p.place)); });
+    var had = $('mapDetail').contains(document.activeElement); mapDetail(am, pts); if (had) { var k = $('mapDetail').querySelector('button,a'); if (k) k.focus({ preventScroll: true }); }
+    $('mapSay').textContent = 'เลือก ' + (p.place || 'ไม่ระบุสถานที่') + ' ' + typeName(p.type) + ' ' + mFull(p.month);
+    if (from === 'pin') rowShow(); (from === 'pin' || noDraw(p, am.box) ? $('mapDetail') : document.querySelector('.map-stage')).scrollIntoView({ block: 'nearest', behavior: calmMap() ? 'auto' : 'smooth' });
   }
 
   /* ======================================================================
@@ -1302,7 +1564,7 @@
         { icon: 'file', label: 'แบบสำรวจที่ส่งแล้ว', value: num(rts.total), unit: 'ชุด', updated: rts.updated, color: C.c4 },
         { icon: 'calendar', label: 'วันที่ส่งมากที่สุด', value: num(peak.count), unit: 'ชุด', sub: dLabel(peak.date), color: C.c3 },
         { icon: 'chart', label: 'เฉลี่ยต่อวัน', value: num(rts.total / rts.daily.length, 1), unit: 'ชุด/วัน', sub: rts.daily.length + ' วันที่มีการส่ง', color: C.c5 },
-        rts.live ? { icon: 'car', label: 'จำนวนรถ (Car_Count)', value: num(rts.live.carsDeclared), unit: 'คัน', sub: 'แยกจากจำนวนแบบสำรวจ · ข้อมูลสด', color: C.c5 } : { icon: 'users', label: 'แยกกลุ่มผู้ใช้ / จำนวนรถ', na: rts.liveErr ? srcWhy(rts.liveErr) : AUTH.on && !AUTH.user ? 'แสดงหลังเข้าสู่ระบบ' : 'ไฟล์สรุปมีเฉพาะจำนวนรายวัน', color: C.c5 }]),
+        rts.live ? { icon: 'car', label: 'จำนวนรถ (Car_Count)', value: num(rts.live.carsDeclared), unit: 'คัน', sub: 'แยกจากจำนวนแบบสำรวจ · อ่านจากต้นทาง', color: C.c5 } : { icon: 'users', label: 'แยกกลุ่มผู้ใช้ / จำนวนรถ', na: rts.liveErr ? srcWhy(rts.liveErr) : AUTH.on && !AUTH.user ? 'แสดงหลังเข้าสู่ระบบ' : 'ไฟล์สรุปมีเฉพาะจำนวนรายวัน', color: C.c5 }]),
         el('div', { style: 'margin-top:14px' }, [figure('จำนวนแบบสำรวจที่ส่งรายวัน', 'หน่วย: ชุด', bars(rts.daily.map(function (d) { return { label: (+d.date.slice(8)) + ' ' + TH_M[+d.date.slice(5, 7) - 1], full: dLabel(d.date) }; }),
           [{ name: 'แบบสำรวจที่ส่ง', color: C.c4, values: rts.daily.map(function (d) { return d.count; }) }], { unit: 'ชุด', int: true, h: 250, aria: 'แบบสำรวจลานจอดรถเรือนไทยรายวัน' }))])])); }
     if (gr) v.appendChild(section('ลานจอดงานพิธีพระราชทานปริญญาบัตร ปีการศึกษา 2568', { more: 'graduation' }, [kpiGrid(gr.days.map(function (d, i) {
@@ -1366,7 +1628,7 @@
   PAGES.roster = function (v) {
     var ro = extra('roster');
     if (!ro) { v.appendChild(pageHead('ตารางเวรปฏิบัติงาน')); v.appendChild(el('div', { class: 'card box' }, [el('p', { class: 'kpi-na', text: 'รอการเชื่อมต่อข้อมูล' })])); return; }
-    var now = bkkNow(), ym = state.rosterMonth || (now.y + '-' + ('0' + now.m).slice(-2)), Y = +ym.slice(0, 4), M = +ym.slice(5), SH = { M: '#d99a00', A: '#2f6fb0', N: '#5a4bb5', R: '#e5484d' };
+    var now = bkkNow(), ym = state.rosterMonth || (now.y + '-' + ('0' + now.m).slice(-2)), Y = +ym.slice(0, 4), M = +ym.slice(5), SH = { M: '#d99a00', A: '#2f6fb0', N: '#5a4bb5', R: '#d6363c' };
     function setMonth(y, m) { if (m < 1) { y--; m = 12; } if (m > 12) { y++; m = 1; } state.rosterMonth = y + '-' + ('0' + m).slice(-2); route(true); }
     var mSel = el('select', { 'aria-label': 'เลือกเดือน' });
     for (var yy = now.y - 1; yy <= now.y + 1; yy++) for (var mm = 1; mm <= 12; mm++) { var val = yy + '-' + ('0' + mm).slice(-2); mSel.appendChild(el('option', { value: val, text: TH_MF[mm - 1] + ' ' + (yy + 543) })); }
@@ -1413,9 +1675,10 @@
     var namesSec = el('section', { class: 'sec ros-names' + (collapsed ? ' collapsed' : ''), 'aria-label': 'ตำแหน่งและรายชื่อในแต่ละผลัด' }, [el('div', { class: 'sec-h' }, [el('h2', { text: 'ตำแหน่งในแต่ละผลัด' }),
       el('span', { class: 'note', text: rosterNames ? 'รายชื่อจากฐานข้อมูลภายใน (ไม่ถูกบันทึกในเครื่อง)' : rosterNamesState === 'failed' ? 'โหลดรายชื่อไม่สำเร็จ — แสดงเฉพาะตำแหน่ง' : 'รายชื่อไม่แสดงในรุ่นสาธารณะ' }), tog]), strip]);
     v.appendChild(el('div', { class: 'ros-wrap' }, [namesSec, tableSec]));
-    if (CFG.rosterApiUrl && rosterNamesState === 'none') { rosterNamesState = 'loading';
-      fetch(CFG.rosterApiUrl, { credentials: 'include', cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(function (j) { rosterNames = j && j.teams || null; rosterNamesState = 'ok'; if (currentPage() === 'roster') route(true); }).catch(function () { rosterNamesState = 'failed'; }); }
+    if (rosterNamesState === 'failed' && !state.rerender) rosterNamesState = 'none';      /* เปิดหน้านี้ใหม่ = ลองอ่านรายชื่ออีกครั้ง */
+    if (CFG.rosterApiUrl && rosterNamesState === 'none') { rosterNamesState = 'loading'; var gen = authGen;
+      timed(LIMIT.data, function (sig) { return fetch(CFG.rosterApiUrl, { credentials: 'include', cache: 'no-store', signal: sig }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); })
+        .then(function (j) { if (gen !== authGen) return; rosterNames = j && j.teams || null; rosterNamesState = 'ok'; if (currentPage() === 'roster') route(true); }).catch(function () { if (gen === authGen) { rosterNamesState = 'failed'; if (currentPage() === 'roster') route(true); } }); }
 
     v.appendChild(section('ที่มาและการคุ้มครองข้อมูล', {}, [el('div', { class: 'grid2' }, [
       el('div', { class: 'card box' }, [el('h3', { text: 'กติกาที่ใช้คำนวณ' }), el('p', { class: 'def', text: 'อ่านจากไฟล์ ' + ro.sourceFile + ' — ' + ro.anchor.note + ' แล้วอ่านกะของผลัด 1–4 จากตารางรอบ ' + ro.cycleDays + ' วัน' }), notesList(ro.notes),
@@ -1464,14 +1727,14 @@
       el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'แถบเมนูด้านซ้าย (Sidebar)' }), el('p', { text: 'ย่ออัตโนมัติ = เหลือแถบไอคอน ขยายเมื่อชี้เมาส์ โฟกัสด้วยคีย์บอร์ด หรือกดปุ่มเมนู · เปิดค้าง = แสดงชื่อเมนูตลอด (บนมือถือเป็นเมนูเลื่อนออกเสมอ)' })]),
         segOf('โหมด Sidebar', [['auto', 'ย่ออัตโนมัติ'], ['pinned', 'เปิดค้าง', 'pin']], sbMode, setSbMode)]),
       el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'โหมดหน้าจอ' }), el('p', { text: 'สลับระหว่างโหมดสว่างและโหมดมืด (ตามฟังก์ชันของระบบเดิม)' })]), segOf('โหมดหน้าจอ', [['light', 'สว่าง', 'sun'], ['dark', 'มืด', 'moon']], theme, setTheme)]),
-      el('div', { class: 'card set', id: 'set-ai-fab' }, [el('div', {}, [el('h3', { text: 'ปุ่มผู้ช่วย AI' }), el('p', { text: 'เลือกรูปแบบปุ่มลอยมุมขวาล่าง: รูปหุ่นยนต์ ปุ่มข้อความ “ถาม AI” หรือซ่อนไว้ (จำเฉพาะเบราว์เซอร์นี้) — ซ่อนแล้วยังเปิดผู้ช่วยได้จากปุ่มด้านขวานี้' })]),
+      el('div', { class: 'card set', id: 'set-ai-fab' }, [el('div', {}, [el('h3', { text: 'ปุ่มผู้ช่วย AI' }), el('p', { text: 'เลือกรูปแบบปุ่ม (ปุ่มอยู่มุมขวาล่าง และย้ายไปแถบบนเองเมื่อจะบังเนื้อหา): รูปหุ่นยนต์ ปุ่มข้อความ “ถาม AI” หรือซ่อนไว้ (จำเฉพาะเบราว์เซอร์นี้) — ซ่อนแล้วยังเปิดผู้ช่วยได้จากปุ่มด้านขวานี้' })]),
         el('div', { class: 'set-ai' }, [fabModeCtl(), el('button', { type: 'button', class: 'btn sec', text: 'เปิดผู้ช่วย AI', onclick: function () { if (window.hubOpenChat) window.hubOpenChat(); } })])]),
       el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'ภาษาของระบบ' }), el('p', { text: 'รุ่นทดลองนี้มีเฉพาะภาษาไทย · ระบบเดิมสลับ TH/EN ได้ — ยังไม่ได้แปลหน้ารวมรุ่นใหม่เป็นภาษาอังกฤษ' })]), el('span', { class: 'pill s-link', text: 'ไทย (TH)' })]),
       el('div', { class: 'card set' }, [el('div', { style: 'flex-basis:100%' }, [el('h3', { text: 'หมวดที่แสดงในเมนู' }), el('p', { text: 'เอาเครื่องหมายออกเพื่อซ่อนหมวดที่ไม่ได้ใช้ (หน้าหลักและตั้งค่าระบบซ่อนไม่ได้ · หน้าที่ซ่อนยังเปิดจากลิงก์ตรงได้)' })]), checks]),
       el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'ล้างค่าที่บันทึกในเครื่องนี้' }), el('p', { text: 'คืนค่า Sidebar โหมดหน้าจอ และหมวดที่ซ่อน กลับเป็นค่าเริ่มต้น' })]),
         el('button', { type: 'button', class: 'btn sec', text: 'คืนค่าเริ่มต้น', onclick: function () { ['hub.sb', 'hub.hide', 'hub.theme', 'hub.mini', 'hub.aiFab', 'hub.chart', 'hub.chartLayout'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} }); hiddenCats = {}; setTheme('light', true); setSbMode('auto'); route(true); } })])]));
     var g = DATA.stats.generatedAt || '', mods = DATA.stats.modules || {};
-    v.appendChild(section('สถานะข้อมูลและเวลาอัปเดต', { note: 'ไฟล์สรุป (snapshot) สร้างเมื่อ ' + dLabel(g.slice(0, 10) + ' ' + g.slice(11, 16)) + ' (เวลาไทย) — ไม่ใช่เวลาที่อ่านข้อมูลสด', more: 'systems' }, [table(['ชุดข้อมูล', 'สถานะ', 'แหล่งข้อมูล', 'อัปเดตล่าสุดของต้นทาง'],
+    v.appendChild(section('สถานะข้อมูลและเวลาอัปเดต', { note: 'ไฟล์สรุป (snapshot) สร้างเมื่อ ' + dLabel(g.slice(0, 10) + ' ' + g.slice(11, 16)) + ' (เวลาไทย) — ไม่ใช่เวลาที่ระบบอ่านต้นทาง', more: 'systems' }, [table(['ชุดข้อมูล', 'สถานะ', 'แหล่งข้อมูล', 'อัปเดตล่าสุดของต้นทาง'],
       Object.keys(MOD_NAME).filter(function (k2) { return mods[k2]; }).map(function (k2) { var m = mods[k2], st = m.status || 'connected', up = m.updated || m.computedAt || (m.central && m.central.updated);
         return [MOD_NAME[k2], el('span', { class: 'pill s-' + st, text: STATUS[st] || st }), m.source || (m.central ? m.central.source + ' / ' + m.unit.source : '–'), up ? dLabel(up) : 'ไม่มีข้อมูลยืนยัน']; }))]));
     v.appendChild(section('ผู้ช่วย AI ถามสถิติ', { more: 'ai' }, [aiStatusCard()]));
@@ -1479,13 +1742,13 @@
   function aiStatusCard() {
     var on = !!CFG.aiApiUrl;
     return el('div', { class: 'card set' }, [el('div', {}, [el('h3', {}, ['สถานะ: ', el('span', { class: 'pill ' + (on ? 's-warn' : 's-off'), text: on ? 'ตั้งค่า Backend แล้ว (ยังไม่ได้ทดสอบ)' : 'ยังเชื่อมต่อผู้ช่วย AI ไม่ได้' })]),
-      el('p', { text: on ? 'ปุ่มผู้ช่วย AI มุมล่างขวาจะส่งคำถามและช่วงเวลาที่กำลังดูไปยังบริการที่ตั้งค่าไว้' : 'ปุ่มผู้ช่วย AI มุมล่างขวาเปิดได้ แต่ยังไม่ส่งคำถามไปยังบริการใด ๆ จนกว่าจะตั้งค่าบริการที่ตรวจตัวตน (โค้ดอยู่ที่ server/functions/api/chat.js — ยังไม่ได้ Deploy)' })]),
+      el('p', { text: on ? 'ปุ่มผู้ช่วย AI จะส่งคำถามและช่วงเวลาที่กำลังดูไปยังบริการที่ตั้งค่าไว้' : 'ปุ่มผู้ช่วย AI เปิดได้ แต่ยังไม่ส่งคำถามไปยังบริการใด ๆ จนกว่าจะตั้งค่าบริการที่ตรวจตัวตน (โค้ดอยู่ที่ server/functions/api/chat.js — ยังไม่ได้ Deploy)' })]),
       el('div', { class: 'btns', style: 'margin:0' }, [SYS['dashboard-ai'] ? extBtn('เปิด Dashboard AI เดิม', SYS['dashboard-ai'].links[0].url) : null, el('a', { class: 'btn sec', href: '#ai', text: 'รายละเอียด' })])]);
   }
   PAGES.ai = function (v) {
     v.appendChild(pageHead('ผู้ช่วย AI ถามสถิติ', 'สถานะการเชื่อมต่อและเงื่อนไขความปลอดภัยก่อนเปิดใช้ในหน้ารวม'));
     v.appendChild(el('div', { class: 'sec' }, [aiStatusCard()]));
-    v.appendChild(el('div', { class: 'sec' }, [el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'ปุ่มผู้ช่วย AI' }), el('p', { text: fabMode() === 'hidden' ? 'ขณะนี้ซ่อนปุ่มลอยไว้ — เลือกแบบปุ่มเพื่อแสดงอีกครั้ง หรือกด “เปิดผู้ช่วย AI”' : 'เลือกรูปแบบปุ่มลอยมุมขวาล่าง' })]),
+    v.appendChild(el('div', { class: 'sec' }, [el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'ปุ่มผู้ช่วย AI' }), el('p', { text: fabMode() === 'hidden' ? 'ขณะนี้ซ่อนปุ่มไว้ — เลือกแบบปุ่มเพื่อแสดงอีกครั้ง หรือกด “เปิดผู้ช่วย AI”' : 'เลือกรูปแบบปุ่ม (ปุ่มอยู่มุมขวาล่าง และย้ายไปแถบบนเองเมื่อจะบังเนื้อหา)' })]),
       el('div', { class: 'set-ai' }, [fabModeCtl(), el('button', { type: 'button', class: 'btn sec', text: 'เปิดผู้ช่วย AI', onclick: function () { if (window.hubOpenChat) window.hubOpenChat(); } })])])]));
     v.appendChild(section('ผลการตรวจ Endpoint ของระบบ AI เดิม', {}, [el('div', { class: 'grid2' }, [
       el('div', { class: 'card box' }, [el('h3', { text: 'สิ่งที่พบ (อ่านจากซอร์สโค้ด ไม่ได้ส่งคำถามทดสอบ)' }), notesList([
@@ -1508,9 +1771,9 @@
   function moreFig(page, f, label) { f.appendChild(el('a', { class: 'fig-more', href: '#' + page, text: (label || 'ดูรายละเอียด') + ' →' })); return f; }
   function miniStats(items) { return el('div', { class: 'ministats' }, items.map(function (it) { return el('div', { title: it[1] }, [el('b', { text: it[0] }), el('span', { text: it[1] })]); })); }
   function helmetMonthChart(onPick) {
-    var rows = mod('gate').monthly.filter(function (r) { return inRange(r.month); });
-    return bars(rows.map(function (r) { return { label: mLabel(r.month) + ' (' + r.days + ' วัน)', full: mFull(r.month) + ' · ' + r.days + ' วันที่มีข้อมูล', month: r.month }; }),
-      [{ name: 'ผู้ไม่สวมหมวกนิรภัย', color: C.c2, values: rows.map(function (r) { return r.noHelmet; }) }], { aria: 'ผู้ไม่สวมหมวกนิรภัยรายเดือน', unit: 'ราย', onPick: onPick });
+    var rows = MX.gateMonths(gateDays());
+    return bars(rows.map(function (r) { return { label: mLabel(r.month) + ' (' + r.h.days + ' วัน)', full: mFull(r.month) + ' · ' + r.h.days + ' วันที่มีข้อมูล', month: r.month }; }),
+      [{ name: 'ผู้ไม่สวมหมวกนิรภัย', color: C.c2, values: rows.map(function (r) { return r.h.total; }) }], { aria: 'ผู้ไม่สวมหมวกนิรภัยรายเดือน', unit: 'ราย', miss: true, onPick: onPick });
   }
   function lfStatusChart(onPick) {
     var s = extra('lostfoundStatus'); if (!s) return el('div', { class: 'empty', text: 'ไม่มีข้อมูลยืนยัน' });
@@ -1661,10 +1924,10 @@
     var pend = ex.pending || {};
     if (Object.keys(pend).length) v.appendChild(section('Sheet ที่เปิดอ่านได้แล้วแต่ยังไม่ได้สรุปสถิติ', {}, [el('ul', { class: 'list' }, Object.keys(pend).map(function (k2) { var p = pend[k2]; return el('li', {}, [el('div', {}, [el('b', { text: p.name + ' — แท็บ ' + p.tab }), el('span', { text: p.state + ' · สิ่งที่ต้องทำ: ' + p.action })])]); }))]));
     v.appendChild(section('ข้อจำกัดที่ควรทราบ', {}, [el('div', { class: 'card box' }, [notesList([
-      'รถเข้า: ต้นทาง (แท็บ จำนวนรถเข้า+หมวกนิรภัย) มีเฉพาะจำนวนรถเข้า 5 ประตู ไม่มีจำนวนรถออก',
+      'รถเข้า: ต้นทาง (แท็บ จำนวนรถเข้า+หมวกนิรภัย) มีเฉพาะจำนวนรถเข้า ไม่มีจำนวนรถออก · ค่า 0 กับช่องว่างแสดงแยกกัน และไม่ตัดประตูใดออก',
       'แผนที่: ใช้ไทล์มาตรฐานของ OpenStreetMap (แหล่งเดียวกับระบบเดิม) ซึ่งกำหนดให้คำขอมี Referer ของเว็บไซต์ — เปิดผ่าน http/https จึงเห็นแผนที่ถนนและอาคาร · เปิดไฟล์จากเครื่อง (file://) เบราว์เซอร์ไม่ส่ง Referer จึงไม่เรียกไทล์และแสดงแผนผังตามพิกัดแทน',
-      'Lost & Found: รายการและรูปดึงสดจาก API สาธารณะของระบบ Lost & Found (getPublicData — ไม่มีชื่อ/เบอร์โทรผู้แจ้ง) เฉพาะเมื่อ config.js ตั้ง internalMode: true · ค่าใน Repository คือ false',
-      'รถเข้า: ผู้ไม่สวมหมวกบางวันมากกว่าจำนวนรถจักรยานยนต์ที่นับได้ (อัตรารวมสูงผิดสังเกต) ควรตรวจการกรอกที่ต้นทาง',
+      'Lost & Found: รายการและรูปอ่านจาก API สาธารณะของระบบ Lost & Found (getPublicData — ไม่มีชื่อ/เบอร์โทรผู้แจ้ง) เฉพาะเมื่อ config.js ตั้ง internalMode: true · ค่าใน Repository คือ false',
+      'รถเข้า: บางวันผู้ไม่สวมหมวกเท่ากับหรือมากกว่ารถจักรยานยนต์ที่บันทึกในประตูเดียวกัน จึงไม่แสดงอัตราการไม่สวมหมวก (คนกับรถเป็นคนละหน่วยนับ) — รายการอยู่ที่หน้ารถเข้า',
       'เหตุการณ์: ต้นทางไม่มีคอลัมน์ผู้เสียชีวิต และคอลัมน์สาเหตุเป็นข้อความอิสระ จึงไม่แสดงจำนวนผู้เสียชีวิตและสัดส่วนสาเหตุ',
       'ผู้ช่วย AI: ยังเชื่อมต่อไม่ได้ เพราะ Endpoint เดิมไม่มีการยืนยันตัวตนและตอบจากข้อมูลรายแถว',
       ex.anywheel ? 'Anywheel: ' + awStateTxt() + (ex.anywheel.monthly.some(function (r) { return r.minutes == null; }) ? ' · เวลาการใช้งานไม่มี/ไม่ครบใน ' + ex.anywheel.monthly.filter(function (r) { return r.minutes == null && r.month >= '2026-01'; }).map(function (r) { return mLabel(r.month); }).join(', ') : '') : null].filter(Boolean))])]));      /* รอบ 14.3: สถานะจากข้อมูลจริง ไม่ฝังเดือน */
@@ -1674,11 +1937,7 @@
   /* ---------- เริ่มทำงาน ---------- */
 
   /* ======================================================================
-   * รอบ 7 — หน้าแรกแบบ “วันนี้ก่อน แนวโน้มอยู่ด้านล่าง”
-   * A ส่วนต้น: วันที่ (เวลาไทย ณ ตอนเปิด) + ตัวเลือก วันนี้ / เดือนนี้ / ปีนี้ / กำหนดช่วง
-   * B ข้อมูลตามช่วงที่เลือก: หนึ่งการ์ดต่อหนึ่งเรื่อง (ตัวเลขหลัก + 2–3 ค่า + กราฟจิ๋ว) — ไม่มีข้อมูลของวันนั้น = บอกว่าไม่มี ไม่แสดงเป็น 0
-   * C แนวโน้มรายเดือน: หนึ่งกราฟต่อหนึ่งเรื่อง ไม่ขึ้นกับตัวเลือก “วันนี้” — คลิกกราฟ/หัวการ์ดเพื่อเปิดหน้ารายละเอียด
-   * ตาราง รายการ และคำอธิบายแหล่งข้อมูลอยู่ในหน้ารายละเอียด / รายงานประจำเดือน / ข้อมูลระบบเพิ่มเติม
+   * หน้าแรก — ชิ้นส่วนร่วม: วันที่ (เวลาไทย) ช่วงข้อมูล การ์ดหมวดอื่น และแนวโน้มรายเดือน · ส่วนผู้บริหารอยู่ที่ “รอบ 15” ถัดไป
    * ==================================================================== */
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function todayStr() { var n = bkkNow(); return n.y + '-' + pad2(n.m) + '-' + pad2(n.d); }
@@ -1692,10 +1951,27 @@
     state.scopeKey = key;
   }
   function yearRange() { var y = todayStr().slice(0, 4), ms = MONTHS.filter(function (m) { return m.slice(0, 4) === y; }); return ms.length ? { from: ms[0], to: ms[ms.length - 1] } : { from: MONTHS[0], to: MONTHS[MONTHS.length - 1] }; }
+  /* รอบ 15.4: ลิงก์ของหน้าหลักบอกช่วงครบ รวมช่วงที่กำหนดเอง (#dashboard?period=custom&from=2026-10&to=2026-11) — ปุ่มย้อนกลับ ลิงก์กลับ และการเปิดลิงก์ตรงจึงได้ช่วงเดิม */
+  /* รอบ 15.4: ออกจากหน้าหลักไปหน้ารายละเอียด จำตำแหน่งเลื่อนและจุดที่กด · กลับด้วยลิงก์ “กลับหน้าหลัก” หรือปุ่มย้อนกลับของเบราว์เซอร์ในช่วงเดิม = กลับมาที่เดิม · กดเมนูหน้าหลัก = เริ่มบนสุดตามปกติ */
+  function dashLeave(fk) { state.dashY = { h: dashHash(), y: window.pageYOffset, fk: fk || '' }; }
+  document.addEventListener('click', function (e) { var a = e.target.closest ? e.target.closest('#view a[href^="#"]') : null; if (!a) return; if (a.closest('.x-back')) state.dashBack = true; else if (state.curPage === 'dashboard' && a.getAttribute('href').indexOf('#dashboard') !== 0) dashLeave(a.getAttribute('data-fk')); }, true);
+  if (window.navigation && window.navigation.addEventListener) window.navigation.addEventListener('navigate', function (e) { if (e.navigationType === 'traverse') state.dashBack = true; });
+  /* รอบ 15.6: เบราว์เซอร์ที่ไม่มี Navigation API (Safari รุ่นก่อน) — ทำเครื่องหมายหน้าที่เปิดแล้วไว้ใน history.state หน้าที่มีเครื่องหมายอยู่ก่อน = มาจากปุ่มย้อนกลับ/ไปข้างหน้า จึงคืนตำแหน่งเดิมได้เหมือนกัน */
+  function histMark() { if (window.navigation) return; try { if (history.state && history.state.hub) state.dashBack = true; else history.replaceState({ hub: 1 }, ''); } catch (e) { /* กรอบที่ไม่ให้แก้ history */ } }
+  function dashReturn(page) { var Y = state.dashY, ok = page === 'dashboard' && !state.rerender && state.dashBack && Y && Y.h === dashHash(); state.dashBack = false; return ok ? Y : null; }
+  function dashHash() { var r = state.curPage === 'dashboard' ? state : (state.scopes || {}).dash || {}; return '#dashboard' + (!state.period ? '' : '?period=' + state.period + (state.period === 'custom' && r.from && r.to ? '&from=' + r.from + '&to=' + r.to : '')); }
+  function dashSync(q) {      /* อ่านช่วงจากลิงก์ (ครั้งเดียวต่อลิงก์) แล้วเขียนกลับให้ลิงก์ตรงกับที่แสดง */
+    var mx = /^\d{4}-(0[1-9]|1[0-2])$/, cm = todayStr().slice(0, 7), a = q && q.from, b = q && q.to;
+    if (q && X_KINDS.indexOf(q.period) >= 0) { state.period = q.period; if (q.period === 'custom' && mx.test(a || '') && mx.test(b || '') && a <= b && a <= cm) { state.from = a < MONTHS[0] ? MONTHS[0] : a; state.to = minS(b, cm); if (state.from > state.to) state.from = state.to; (state.scopes || (state.scopes = {})).dash = { from: state.from, to: state.to }; state.ownRange = true; } }
+    if (!state.period) state.period = 'month'; if (state.period !== 'custom') { var yr = yearRange(); state.from = yr.from; state.to = yr.to; state.ownRange = false; }
+    if (hashParts()[1] || (state.period === 'month' && !hashQuery().period)) return;      /* ลิงก์ถึงหมวดในหน้า และหน้าเริ่มต้น (เดือนนี้) คงเดิม */
+    var h = dashHash(); if (location.hash !== h) { try { history.replaceState(history.state, '', h); } catch (e) {} } state.xHash = location.hash;
+  }
   function periodOf() {
-    var t = todayStr(), cm = t.slice(0, 7), k = state.period || 'today';
+    var t = todayStr(), cm = t.slice(0, 7), k = state.period || 'month';
     if (k === 'today') return { kind: k, day: t, cm: cm, label: 'วันนี้ ' + dLabel(t) };
     if (k === 'month') return { kind: k, months: [cm], cm: cm, label: 'เดือนนี้ ' + mFull(cm) };
+    if (k === 'last') { var pm = shiftYM(cm, -1); return { kind: k, months: [pm], cm: cm, label: 'เดือนก่อน ' + mFull(pm) }; }
     if (k === 'year') return { kind: k, months: MONTHS.filter(function (m) { return m.slice(0, 4) === t.slice(0, 4); }), cm: cm, label: 'ปีนี้ พ.ศ. ' + (+t.slice(0, 4) + 543) };
     return { kind: 'custom', months: MONTHS.filter(inRange), cm: cm, label: rangeText() };
   }
@@ -1704,75 +1980,20 @@
     vals.forEach(function (x, i) { var h = x == null ? 0 : Math.max(x > 0 ? 2 : 0.8, x / mx * (H - 2)); s.appendChild(svg('rect', { x: i * (w + g), y: H - h, width: w, height: h, rx: 1, fill: x == null ? 'var(--line)' : color, opacity: i === n - 1 ? 1 : 0.55 })); });
     return s;
   }
-  function liveFailed(k) { return !!(AUTH.on && AUTH.user && live.errors && live.errors[k] && liveShownAt(k)); }
-  function nowCards() { var Q = periodOf(); return [nowIncidents(Q), nowLostFound(Q), nowGate(Q), nowAnywheel(Q), nowTram(Q), nowCctv(Q), nowAssets(Q), nowGuard(Q)].filter(Boolean); }
   function nowCard(o) {
     var kids = [el('div', { class: 'now-h' }, [el('span', { class: 'now-ico' }, [ic(o.icon, 18)]), el('h3', { text: o.title }), o.badge ? el('span', { class: 'now-badge' + (o.stale ? ' stale' : ''), text: o.badge }) : null])];
     if (o.mainNa) kids.push(el('div', { class: 'now-na', text: o.mainNa }));
     else kids.push(el('div', { class: 'now-main' }, [el('b', { text: o.main.v }), el('small', { text: o.main.u })]));
     if (o.subs && o.subs.length) kids.push(el('dl', { class: 'now-subs' }, o.subs.filter(Boolean).reduce(function (a, s) { a.push(el('div', {}, [el('dt', { text: s.l }), el('dd', { text: s.v })])); return a; }, [])));
     if (o.spark) kids.push(el('div', { class: 'now-spark' }, [spark(o.spark.vals, o.color, o.spark.aria), el('span', { text: o.spark.cap })]));
-    if (o.note) kids.push(el('p', { class: 'now-note', text: o.note }));
+    kids.push(el('p', { class: 'now-note' }, [xChip(o.st || { c: 'file' }), el('span', { text: o.note || '' })]));
     return el('a', { class: 'card now', href: '#' + o.page, style: '--accent:' + o.color, 'aria-label': o.title + ' — เปิดรายละเอียด' }, kids);
   }
-  /* ---- ตัวคำนวณของแต่ละเรื่อง: คืนค่าตามช่วงที่เลือก พร้อมป้ายเมื่อเป็นข้อมูลล่าสุดแทนช่วงที่ขอ ---- */
   function incRows(test) { var d = extra('incidentsDaily'); return d ? d.rows.filter(test) : []; }
   function incSum(rows) { var o = { n: 0, inj: 0, v: 0, g: 0, p: 0 }; rows.forEach(function (r) { o.n += r.count; o.inj += r.injured; if (r.type === V) o.v += r.count; else if (r.type === G) o.g += r.count; else if (r.type === P) o.p += r.count; }); return o; }
-  function daySeries(endDay, n, f) { var out = []; for (var i = n - 1; i >= 0; i--) out.push(f(addDays(endDay, -i))); return out; }
   /* ความครอบคลุมของชุดข้อมูลรายวัน: แสดง 0 ของ “วันนี้” ได้เฉพาะเมื่อ complete === true (อ่านต้นทางครบทั้งแท็บสำเร็จ) และวันที่ที่อ่าน (checkedAt) คือวันนี้
    * วันที่เปิดหน้า/วันที่ build ไม่ใช่หลักฐาน — ถ้าอ่านไม่ครบหรือไม่มี checkedAt ถือว่ายืนยันไม่ได้ และไม่เติมศูนย์หลังรายการล่าสุด */
   function coverOf(d) { var c = String((d && d.checkedAt) || ''); return { ok: !!d && d.complete === true && c.length >= 16, day: c.slice(0, 10), time: c.slice(11, 16) }; }
-  function nowIncidents(Q) {
-    var d = extra('incidentsDaily'), base = { icon: 'alert', title: 'เหตุการณ์และอุบัติเหตุ', color: C.c1, page: 'traffic' };
-    if (!d) return null;
-    var cv = coverOf(d), cover = cv.ok ? cv.day : d.lastEntry, end = Q.day && Q.day <= cover ? Q.day : cover, s;
-    base.spark = { vals: daySeries(end, 14, function (x) { return incSum(incRows(function (r) { return r.date === x; })).n; }), aria: 'เหตุการณ์ 14 วันล่าสุด', cap: '14 วันถึง ' + dShort(end) };
-    if (Q.kind === 'today') {
-      if (!cv.ok || Q.day > cv.day) { s = incSum(incRows(function (r) { return r.date === d.lastEntry; }));
-        base.mainNa = cv.ok ? 'ยังไม่มีข้อมูลวันนี้' : 'ยังยืนยันข้อมูลวันนี้ไม่ได้'; base.badge = 'ล่าสุด ' + dShort(d.lastEntry); base.stale = true; base.subs = [{ l: 'เหตุการณ์', v: num(s.n) }, { l: 'ผู้บาดเจ็บ/ป่วย', v: num(s.inj) + ' คน' }]; base.note = cv.ok ? 'ตรวจข้อมูลล่าสุด ' + dLabel(d.checkedAt) : 'อ่านต้นทางไม่ครบ'; return base; }
-      s = incSum(incRows(function (r) { return r.date === Q.day; })); base.badge = Q.day === cv.day ? 'วันนี้ ณ ' + cv.time + ' น.' : 'วันนี้'; base.note = 'รายการที่บันทึกแล้ว ณ เวลาตรวจ · ล่าสุด ' + dShort(d.lastEntry);
-      if (liveFailed('incidents')) { base.stale = true; base.note = 'ยอด ณ ' + cv.time + ' น. · รอบล่าสุดอัปเดตไม่สำเร็จ — ยังยืนยันยอดหลังเวลานี้ไม่ได้'; }      /* รอบ 14.1: ไม่ให้ 0 ของรอบก่อนดูเหมือนยอดล่าสุด */
-    } else { s = incSum(incRows(function (r) { return Q.months.indexOf(r.date.slice(0, 7)) >= 0; })); base.badge = Q.label; if (Q.months.indexOf(Q.cm) >= 0) base.note = 'ข้อมูลถึง ' + dLabel(cv.ok ? d.checkedAt : d.lastEntry); }
-    base.main = { v: num(s.n), u: 'เหตุการณ์' };
-    base.subs = [{ l: 'ยานพาหนะ', v: num(s.v) }, { l: 'ทั่วไป', v: num(s.g) }, { l: 'รับส่งผู้ป่วย', v: num(s.p) }, { l: 'ผู้บาดเจ็บ/ป่วย', v: num(s.inj) + ' คน' }];
-    return base;
-  }
-  function nowLostFound(Q) {
-    var d = extra('lostfoundDaily'), lf = mod('lostfound'), lfs = extra('lostfoundStatus'), base = { icon: 'search', title: 'Lost & Found', color: C.c4, page: 'lostfound' };
-    if (!lf) return null;
-    if (d) { var cv = coverOf(d), cover = cv.ok ? cv.day : d.lastEntry, end = Q.day && Q.day <= cover ? Q.day : cover, by = {}; d.rows.forEach(function (r) { by[r.date] = r; });
-      base.spark = { vals: daySeries(end, 14, function (x) { return x < d.from ? null : by[x] ? by[x].lost + by[x].found : 0; }), aria: 'แจ้งหายและเก็บได้ 14 วันล่าสุด', cap: '14 วันถึง ' + dShort(end) };
-      if (Q.kind === 'today') {
-        if (!cv.ok || Q.day > cv.day || Q.day < d.from) { var l = by[d.lastEntry] || { lost: 0, found: 0 }; base.mainNa = !cv.ok ? 'ยังยืนยันข้อมูลวันนี้ไม่ได้' : Q.day < d.from ? 'ข้อมูลรายวันยังไม่รองรับ' : 'ยังไม่มีข้อมูลวันนี้'; base.badge = 'ล่าสุด ' + dShort(d.lastEntry); base.stale = true;
-          base.subs = [{ l: 'แจ้งหาย', v: num(l.lost) }, { l: 'เก็บได้', v: num(l.found) }]; base.note = cv.ok ? 'ตรวจข้อมูลล่าสุด ' + dLabel(d.checkedAt) : 'อ่านต้นทางไม่ครบ'; return base; }
-        var t = by[Q.day] || { lost: 0, found: 0, returnForms: 0 }; base.badge = Q.day === cv.day ? 'วันนี้ ณ ' + cv.time + ' น.' : 'วันนี้'; base.main = { v: num(t.lost), u: 'แจ้งของหาย' };
-        base.subs = [{ l: 'เก็บของได้', v: num(t.found) }, { l: 'แบบรับของคืน', v: num(t.returnForms) }]; base.note = 'รายการที่บันทึกแล้ว ณ เวลาตรวจ · ล่าสุด ' + dShort(d.lastEntry);
-        if (liveFailed('lostfound')) { base.stale = true; base.note = 'ยอด ณ ' + cv.time + ' น. · รอบล่าสุดอัปเดตไม่สำเร็จ — ยังยืนยันยอดหลังเวลานี้ไม่ได้'; } return base; } }
-    else if (Q.kind === 'today') { base.mainNa = 'ข้อมูลรายวันยังไม่รองรับ'; return base; }
-    var rows = lf.monthly.filter(function (r) { return Q.months.indexOf(r.month) >= 0; }), st = (lfs ? lfs.monthly : []).filter(function (r) { return Q.months.indexOf(r.month) >= 0; });
-    var sum = function (k) { return rows.reduce(function (a, r) { return a + (r.byType[k] || 0); }, 0); };
-    base.badge = Q.label; base.main = { v: num(sum('สิ่งของสูญหาย')), u: 'แจ้งของหาย' };
-    base.subs = [{ l: 'เก็บของได้', v: num(sum('พบสิ่งของ')) }, lfs ? { l: 'สถานะรับคืนแล้ว', v: num(st.reduce(function (a, r) { return a + r.returned; }, 0)) } : null];
-    if (!rows.length) { base.mainNa = 'ยังไม่มีข้อมูลของช่วงนี้'; base.subs = []; }
-    return base;
-  }
-  function nowGate(Q) {
-    var g = mod('gate'), base = { icon: 'helmet', title: 'รถเข้าและหมวกนิรภัย', color: C.c3, page: 'gate' };
-    if (!g) return null;
-    var days = g.daily, last = days[days.length - 1], by = {}; days.forEach(function (r) { by[r.date] = r; });
-    var end = Q.day && by[Q.day] ? Q.day : last.date;
-    base.spark = { vals: daySeries(end, 14, function (x) { return by[x] ? by[x].cars + by[x].motorcycles : null; }), aria: 'รถเข้า 14 วันล่าสุด', cap: '14 วันถึง ' + dShort(end) + ' · เฉพาะรถเข้า' };
-    var fill = function (r, n) { base.main = { v: num(r.cars + r.motorcycles), u: 'คันเข้า' }; base.subs = [{ l: 'รถยนต์', v: num(r.cars) }, { l: 'จักรยานยนต์', v: num(r.motorcycles) }, { l: 'ไม่สวมหมวก', v: num(r.noHelmet) + ' ราย' }]; if (n) base.subs.push({ l: 'วันที่มีข้อมูล', v: n + ' วัน' }); };
-    if (Q.kind === 'today') {
-      if (by[Q.day]) { fill(by[Q.day]); base.badge = 'วันนี้'; if (liveFailed('gate')) { base.stale = true; base.note = 'ข้อมูลที่อ่านสำเร็จเมื่อ ' + dLabel(liveShownAt('gate')) + ' · รอบล่าสุดอัปเดตไม่สำเร็จ'; } return base; }
-      base.mainNa = 'ยังไม่มีข้อมูลวันนี้'; base.badge = 'ล่าสุด ' + dShort(last.date); base.stale = true;
-      base.subs = [{ l: 'รถเข้า', v: num(last.cars + last.motorcycles) + ' คัน' }, { l: 'ไม่สวมหมวก', v: num(last.noHelmet) + ' ราย' }]; return base; }
-    var rows = g.monthly.filter(function (r) { return Q.months.indexOf(r.month) >= 0; });
-    if (!rows.length) { base.mainNa = 'ยังไม่มีข้อมูลของช่วงนี้'; base.badge = 'ล่าสุด ' + dShort(last.date); base.stale = true; return base; }
-    fill({ cars: rows.reduce(function (a, r) { return a + r.cars; }, 0), motorcycles: rows.reduce(function (a, r) { return a + r.motorcycles; }, 0), noHelmet: rows.reduce(function (a, r) { return a + r.noHelmet; }, 0) }, rows.reduce(function (a, r) { return a + r.days; }, 0));
-    base.badge = Q.label; if (Q.months.indexOf(last.date.slice(0, 7)) >= 0) base.note = 'ข้อมูลถึง ' + dLabel(last.date);
-    return base;
-  }
   /* แหล่งที่ snapshot เก็บเป็นรายเดือน: “วันนี้” แสดงค่าของเดือน (ระบุชื่อเดือน) และบอกว่ารายวันยังไม่รองรับ — ไม่หารเฉลี่ยเป็นรายวัน */
   function nowMonthly(Q, base, rows, fill, lastTxt) {
     if (!rows.length) return null;
@@ -1789,18 +2010,15 @@
     return base;
   }
   function sumK(rows, k) { return rows.reduce(function (a, r) { return a + (r[k] || 0); }, 0); }
-  function nowAnywheel(Q) { var aw = extra('anywheel'); if (!aw) return null; var base = { icon: 'pin', title: 'จักรยาน Anywheel', color: C.c1, page: 'tram' };
+  function nowAnywheel(Q) { var aw = extra('anywheel'); if (!aw) return null; var base = { icon: 'pin', title: 'จักรยาน Anywheel', color: C.c1, page: 'tram', st: xState('anywheel') };
     var sm = aw.monthly.slice(-12); base.spark = { vals: sm.map(function (r) { return r.trips; }), aria: 'การใช้ Anywheel รายเดือน', cap: mLabel(sm[0].month) + ' – ' + mLabel(sm[sm.length - 1].month) };      /* รอบ 14.3: 12 เดือนล่าสุด */
     return nowMonthly(Q, base, aw.monthly, function (rows) { base.main = { v: num(sumK(rows, 'trips')), u: 'ครั้ง' }; base.subs = [{ l: 'ระยะทาง', v: num(Math.round(sumK(rows, 'km'))) + ' กม.' }, { l: 'เฉลี่ย/วันที่มีข้อมูล', v: num(Math.round(sumK(rows, 'trips') / sumK(rows, 'days'))) + ' ครั้ง' }]; }, awDataTxt()); }
   function nowTram(Q) { var t = extra('tram'); if (!t) return null; var base = { icon: 'car', title: 'รถรางบริการพิเศษ', color: C.c2, page: 'tram' }, ms = t.monthly.slice(-8);
     base.spark = { vals: ms.map(function (r) { return r.rounds; }), aria: 'จำนวนรอบรถรางรายเดือน', cap: 'รอบ · ' + mLabel(ms[0].month) + ' – ' + mLabel(ms[ms.length - 1].month) };
     return nowMonthly(Q, base, t.monthly, function (rows) { base.main = { v: num(sumK(rows, 'jobs')), u: 'งาน' }; base.subs = [{ l: 'รอบ', v: num(sumK(rows, 'rounds')) }, { l: 'ระยะทาง', v: num(sumK(rows, 'km')) + ' กม.' }]; }, 'ต้นทางมีข้อมูลถึง ' + dLabel(t.updated)); }
-  function nowCctv(Q) { var c = mod('cctv'); if (!c) return null; var base = { icon: 'camera', title: 'คำขอดูกล้อง CCTV', color: C.c2, page: 'cctv' };
-    base.spark = { vals: c.monthly.map(function (r) { return r.count; }), aria: 'คำขอ CCTV รายเดือน', cap: mLabel(c.monthly[0].month) + ' – ' + mLabel(c.monthly[c.monthly.length - 1].month) };
-    return nowMonthly(Q, base, c.monthly, function (rows) { base.main = { v: num(sumK(rows, 'count')), u: 'คำขอ' }; base.subs = [{ l: 'ปิดเคสสะสม', v: num(c.byStatus['ปิดเคส'] || 0) + ' / ' + num(c.total) }]; }, ccDataTxt()); }
   function nowAssets() { var vr = mod('vehicleRegistration'), oc = extra('opsCheck'); if (!vr) return null;
     var tot = Object.keys(vr.rows).reduce(function (a, k2) { return a + (vr.rows[k2] || 0); }, 0);
-    return { icon: 'car', title: 'ลานจอดและยานพาหนะ', color: C.c5, page: 'parking', badge: 'ทะเบียน ณ ' + dShort(vr.updated) + (vr.studentMoto ? ' · จยย.นศ. สด' : ''), main: { v: num(tot), u: 'รายการลงทะเบียน' },
+    return { icon: 'car', title: 'ลานจอดและยานพาหนะ', color: C.c5, page: 'parking', badge: 'ทะเบียน ณ ' + dShort(vr.updated) + (vr.studentMoto ? ' · จยย.นศ. อ่านจากต้นทาง' : ''), main: { v: num(tot), u: 'รายการลงทะเบียน' },
       subs: [{ l: 'บุคลากร', v: num((vr.rows['บุคลากร – รถยนต์'] || 0) + (vr.rows['บุคลากร – รถจักรยานยนต์'] || 0)) }, { l: 'นักศึกษา', v: num((vr.rows['นักศึกษา – รถยนต์'] || 0) + (vr.rows['นักศึกษา – รถจักรยานยนต์'] || 0)) + (vr.rows['นักศึกษา – รถจักรยานยนต์'] == null ? ' (ไม่รวม จยย.)' : '') }, oc ? { l: 'ลานจอดรถ', v: num(oc.parkingLots) + ' ลาน' } : null, oc ? { l: 'รถของงาน', v: num(oc.vehicles.total) + ' คัน' } : null] }; }
   function nowGuard(Q) { var sat = mod('guardSatisfaction'), fines = mod('guardFines'), oc = extra('opsCheck'); if (!sat) return null;
     var rows = sat.central.monthly, pick = rows.filter(function (r) { return r.month === Q.cm; })[0] || rows[rows.length - 1], u = sat.unit.monthly, lu = u[u.length - 1];
@@ -1813,37 +2031,469 @@
     return el('article', { class: 'card trend', style: '--accent:' + o.color }, [el('div', { class: 'trend-h' }, [el('h3', { text: o.title }), el('span', { class: 'note', text: o.unit }), el('a', { class: 'more', href: '#' + o.page, 'aria-label': 'ดูรายละเอียด ' + o.title, text: 'รายละเอียด →' })]),
       o.kpis && o.kpis.length ? el('div', { class: 'trend-k' }, o.kpis.filter(Boolean).map(function (k2) { return el('span', {}, [el('b', { text: k2.v }), ' ' + k2.l]); })) : null, o.chart, o.foot ? el('p', { class: 'src', text: o.foot }) : null]);
   }
-  PAGES.dashboard = function (v) {
-    scopeRange('dash', yearRange());
-    if (!state.period) state.period = 'today';
-    if (state.period !== 'custom') { var yr = yearRange(); state.from = yr.from; state.to = yr.to; }
-    var Q = periodOf(), t = todayStr(), gen = (DATA.extra || {}).generatedAt || DATA.stats.generatedAt || '';
-    var seg = el('div', { class: 'seg period', role: 'group', 'aria-label': 'ช่วงข้อมูลของส่วนบน' }, [['today', 'วันนี้'], ['month', 'เดือนนี้'], ['year', 'ปีนี้'], ['custom', 'กำหนดช่วง']].map(function (x) {
-      return el('button', { type: 'button', 'aria-pressed': String(state.period === x[0]), text: x[1], onclick: function () { state.period = x[0]; route(true); } }); }));
-    v.appendChild(el('div', { class: 'dash-head' }, [el('div', {}, [el('h1', { text: 'ภาพรวมงานจราจรและความปลอดภัย' }),
-      el('div', { class: 'dash-meta' }, [el('span', { class: 'upd' }, [ic('calendar'), 'วันนี้ ' + dLabel(t)]), el('span', { class: 'dash-chk', text: dashChkText() })])]), el('div', { class: 'dash-ctl' }, [seg, state.period === 'custom' ? rangeCtrl() : null])]));
-    var cards = nowCards();
-    v.appendChild(el('section', { class: 'sec', 'aria-label': 'ข้อมูล' + Q.label }, [el('div', { class: 'sec-h' }, [Q.kind === 'today' ? el('h2', { class: 'h-xl' }, [el('span', { class: 'h-emo', 'aria-hidden': 'true', text: '📊' }), ' ข้อมูลวันนี้']) : el('h2', { text: 'ข้อมูล' + Q.label }), el('span', { class: 'note', text: Q.kind === 'today' ? dLabel(t) + ' · เรื่องที่ยังไม่มีข้อมูลวันนี้จะแสดงข้อมูลล่าสุดพร้อมป้ายวันที่' : '' })]), liveBlock(el('div', { class: 'nows' }, cards.map(nowCard)), nowCards, cards)]));
-    /* แนวโน้มรายเดือน — ใช้ช่วงของปีนี้ (หรือช่วงที่กำหนดเอง) ไม่ขึ้นกับปุ่ม “วันนี้/เดือนนี้” */
+  /* แนวโน้มรายเดือน — ใช้ช่วงของปีนี้ (หรือช่วงที่กำหนดเอง) ไม่ขึ้นกับปุ่ม “วันนี้/เดือนนี้/เดือนก่อน” · สร้างเมื่อเลื่อนใกล้ถึง */
+  function trendsInto(h) {
     var rt = rangeText(), inc = mod('incidents'), lf = mod('lostfound'), gate = mod('gate'), cctv = mod('cctv'), sat = mod('guardSatisfaction'), vr = mod('vehicleRegistration'), aw = extra('anywheel'), tram = extra('tram'), am = mod('accidentMap'), tc = [];
     var inR = function (r) { return inRange(r.month); };
     if (inc) { var is = incSum(incRows(function (r) { return inRange(r.date.slice(0, 7)); }));
       tc.push(trendCard({ title: 'เหตุการณ์และอุบัติเหตุ', unit: 'เหตุการณ์/เดือน', page: 'traffic', color: C.c1, kpis: [{ v: num(is.n), l: 'เหตุการณ์' }, { v: num(is.v + is.g), l: 'อุบัติเหตุ' }, { v: num(is.inj), l: 'ผู้บาดเจ็บ/ป่วย' }], chart: incidentChart(pickMonth('traffic')) })); }
-    if (am) tc.push(el('article', { class: 'card trend', style: '--accent:' + C.c3 }, [el('div', { class: 'trend-h' }, [el('h3', { text: 'จุดเกิดอุบัติเหตุ' }), el('span', { class: 'note', text: num(mapPoints().length) + ' จุด' }), el('a', { class: 'more', href: '#accident-map', 'aria-label': 'เปิดแผนที่เต็ม', text: 'แผนที่เต็ม →' })]), dashMap()]));
+    if (am) tc.push(el('article', { class: 'card trend', style: '--accent:' + C.c3 }, [el('div', { class: 'trend-h' }, [el('h3', { text: 'จุดเกิดอุบัติเหตุ' }), el('span', { class: 'note', text: (mapGap(am) ? 'ยังไม่มีข้อมูลจุดของช่วงนี้' : num(mapPoints().length) + ' จุด') + ' · ไฟล์สรุป บันทึกถึง ' + dShort(am.updated) }), el('a', { class: 'more', href: '#accident-map', 'aria-label': 'เปิดแผนที่เต็ม', text: 'แผนที่เต็ม →' })]), dashMap()]));
     if (lf) { var lr = lf.monthly.filter(inR), ls = function (k2) { return lr.reduce(function (a, r) { return a + (r.byType[k2] || 0); }, 0); };
       tc.push(trendCard({ title: 'Lost & Found', unit: 'รายการ/เดือน', page: 'lostfound', color: C.c4, kpis: [{ v: num(ls('สิ่งของสูญหาย')), l: 'แจ้งหาย' }, { v: num(ls('พบสิ่งของ')), l: 'เก็บได้' }], chart: lfChart(pickMonth('lostfound')) })); }
-    if (gate) { var gr2 = gate.monthly.filter(inR);
-      tc.push(trendCard({ title: 'รถเข้ามหาวิทยาลัย', unit: 'คัน/เดือน · เฉพาะรถเข้า', page: 'gate', color: C.c3, kpis: [{ v: num(sumK(gr2, 'cars')), l: 'รถยนต์' }, { v: num(sumK(gr2, 'motorcycles')), l: 'จักรยานยนต์' }, { v: num(sumK(gr2, 'noHelmet')), l: 'ไม่สวมหมวก (ราย)' }], chart: gateMonthChart(pickMonth('gate')) })); }
+    if (gate) { var gr2 = gateDays(), gK = function (k) { return gv(MX.gateSum(gr2, k)); };
+      tc.push(trendCard({ title: 'รถเข้ามหาวิทยาลัย', unit: 'คัน/เดือน', page: 'gate', color: C.c3, kpis: [{ v: gK('c'), l: 'รถยนต์' }, { v: gK('m'), l: 'จักรยานยนต์' }, { v: gK('h'), l: 'ไม่สวมหมวก (ราย)' }], chart: gateMonthChart(pickMonth('gate')) })); }
     if (aw) { var ar = aw.monthly.filter(inR), arEnd = state.to || MONTHS[MONTHS.length - 1] || '';
       tc.push(trendCard({ title: 'จักรยาน Anywheel', unit: 'ครั้ง/เดือน', page: 'tram', color: C.c1, foot: !ar.length ? 'ยังไม่มีข้อมูลในช่วงที่เลือก · ' + awDataTxt() : ar[ar.length - 1].month < arEnd ? awDataTxt() + ' (ยังไม่มีข้อมูล ' + mLabel(arEnd) + ')' : null, kpis: [{ v: num(sumK(ar, 'trips')), l: 'ครั้ง' }, { v: num(Math.round(sumK(ar, 'km'))), l: 'กม.' }], chart: bars(mCols(ar), [{ name: 'จำนวนครั้งการใช้งาน', color: C.c1, values: ar.map(function (r) { return r.trips; }) }], { unit: 'ครั้ง', int: true, h: 210, aria: 'การใช้ Anywheel รายเดือน', onPick: function () { go('tram'); } }) })); }
     if (tram) { var tr = tramRows();
-      tc.push(trendCard({ title: 'รถรางบริการพิเศษ', unit: 'รอบ/เดือน', page: 'tram', color: C.c2, kpis: [{ v: num(sumK(tr, 'jobs')), l: 'งาน' }, { v: num(sumK(tr, 'rounds')), l: 'รอบ' }, { v: num(sumK(tr, 'km')), l: 'กม.' }], chart: bars(mCols(tr), [{ name: 'จำนวนรอบ', color: C.c2, values: tr.map(function (r) { return r.rounds; }) }], { unit: 'รอบ', int: true, h: 210, aria: 'จำนวนรอบรถรางรายเดือน', onPick: function () { go('tram'); } }) })); }
+      tc.push(trendCard({ title: 'รถรางบริการพิเศษ', unit: 'รอบ/เดือน · ไฟล์สรุป ข้อมูลถึง ' + dShort(tram.updated), page: 'tram', color: C.c2, kpis: [{ v: num(sumK(tr, 'jobs')), l: 'งาน' }, { v: num(sumK(tr, 'rounds')), l: 'รอบ' }, { v: num(sumK(tr, 'km')), l: 'กม.' }], chart: bars(mCols(tr), [{ name: 'จำนวนรอบ', color: C.c2, values: tr.map(function (r) { return r.rounds; }) }], { unit: 'รอบ', int: true, h: 210, aria: 'จำนวนรอบรถรางรายเดือน', onPick: function () { go('tram'); } }) })); }
     if (cctv) tc.push(trendCard({ title: 'คำขอดูกล้อง CCTV', unit: 'คำขอ/เดือน', page: 'cctv', color: C.c2, kpis: [{ v: num(sumMonthly(cctv.monthly, function (r) { return r.count; })), l: 'คำขอ' }], chart: cctvMonthChart(pickMonth('cctv')) }));
     if (vr) { var names = Object.keys(vr.rows), mx = Math.max.apply(null, names.map(function (n) { return vr.rows[n] || 0; }));
       tc.push(trendCard({ title: 'ยานพาหนะที่ลงทะเบียน', unit: 'รายการ · ณ ' + dShort(vr.updated) + vrMotoNote(vr), page: 'vehicle', color: C.c5, chart: hbars(names.map(function (n) { return { label: n, value: vr.rows[n], color: C.c5 }; }), mx, { unit: 'รายการ', series: 'ลงทะเบียน', labelW: 170, nullText: studentMotoNa(), aria: 'ยานพาหนะที่ลงทะเบียน' }) })); }
-    if (sat) tc.push(trendCard({ title: 'ความพึงพอใจ รปภ.ส่วนกลาง', unit: 'คะแนน 1–5/เดือน', page: 'report-guard', color: C.fine, chart: satScoreChart('central', function (i, c) { state.satSrc = 'central'; state.satMonth = c.month; go('report-guard'); }, null, 210) }));
-    v.appendChild(el('section', { class: 'sec', 'aria-label': 'แนวโน้มรายเดือน' }, [el('div', { class: 'sec-h' }, [el('h2', { text: 'แนวโน้มรายเดือน' }), el('span', { class: 'note', text: rt + ' · คลิกแท่งเพื่อดูรายละเอียด' }),
-      el('a', { class: 'more', href: '#report-monthly', text: 'รายงานประจำเดือน →' })]), el('div', { class: 'trends' }, tc)]));
+    if (sat) tc.push(trendCard({ title: 'ความพึงพอใจ รปภ.ส่วนกลาง', unit: 'คะแนน 1–5/เดือน · ไฟล์สรุป ' + dShort(sat.updated || sat.computedAt || DATA.stats.generatedAt), page: 'report-guard', color: C.fine, chart: satScoreChart('central', function (i, c) { state.satSrc = 'central'; state.satMonth = c.month; go('report-guard'); }, null, 210) }));
+    h.appendChild(el('div', { class: 'sec-h' }, [el('h2', { text: 'แนวโน้มรายเดือน' }), el('span', { class: 'note', text: rt + ' · คลิกแท่งเพื่อดูรายละเอียด' }),
+      el('a', { class: 'more', href: '#report-monthly', text: 'รายงานประจำเดือน →' })])); h.appendChild(el('div', { class: 'trends' }, tc)); layoutCtl(h);
+  }
+
+  /* ======================================================================
+   * รอบ 15 — Dashboard ผู้บริหาร: ตอบ 3 เรื่อง
+   *   1) เกิดอะไรขึ้นในช่วงที่เลือก   2) เปลี่ยนไปอย่างไรจากช่วงก่อน   3) ข้อมูลชุดใดต้องตรวจสอบ
+   * กติกาตัวเลขอยู่ที่ assets/metrics.js ใช้ชุดเดียวกับหน้ารายละเอียดและผู้ช่วย AI (คำอธิบายใน docs/รอบ15_dashboard.md)
+   *   · ตัวเลขหลัก = ยอดตามข้อมูลที่บันทึกของช่วงที่เลือก นับทุกประตูและทุกรายการในต้นทาง เท่ากับหน้ารายละเอียดที่กดไป
+   *   · ช่วงของยอดหลักกับช่วงที่ใช้เทียบเขียนแยกกันทุกที่ (รอบ 15.3) · เทียบเฉพาะวันที่จบแล้ว จำนวนวันเท่ากันทั้งสองช่วง
+   *   · ค่า 0 ยังรอยืนยัน หรือวัน/ประตูของสองช่วงไม่ตรงกัน = แสดงยอดที่บันทึกกับจำนวนวันที่มีข้อมูล และ “ยังไม่สรุปแนวโน้ม”
+   *   · วันที่ไม่มีแถวในต้นทาง = “ไม่มีข้อมูล” ไม่ใช่ 0 · แถวที่บันทึก 0 คงเป็น 0 ตามต้นทาง
+   * ==================================================================== */
+  var X_KINDS = ['today', 'month', 'last', 'year', 'custom'];
+  var X_SRC = { incidents: 'รายงานเหตุการณ์', gate: 'รถเข้าและหมวกนิรภัย', lostfoundYear: 'Lost & Found (รายปี)', lostfound: 'Lost & Found (รายวัน)', cctv: 'คำขอ CCTV' };
+  var X_ST = { live: 'อ่านสำเร็จ', backup: 'ผลสำรอง', file: 'ไฟล์สรุป', fail: 'อ่านไม่สำเร็จ', load: 'กำลังอ่าน' };
+
+  /* ---- วันที่และช่วง ---- */
+  function monthEnd(ym) { return MX.monthEnd(ym); }
+  function shiftYM(ym, n) { return MX.shiftYM(ym, n); }
+  function isEOM(d) { return +d.slice(8, 10) === monthEnd(d.slice(0, 7)); }
+  function dayDiff(a, b) { return MX.dayDiff(a, b); }
+  function minS(a, b) { return a < b ? a : b; }
+  function be(y) { return String(+y + 543); }
+  function dRange(a, b) {
+    if (a === b) return dLabel(a);
+    if (a.slice(0, 7) === b.slice(0, 7)) return (+a.slice(8)) + '–' + dLabel(b);
+    return dShort(a) + (a.slice(0, 4) === b.slice(0, 4) ? '' : ' ' + be(a.slice(0, 4))) + ' – ' + dLabel(b);
+  }
+  function dShortR(a, b) { return a.slice(0, 4) !== b.slice(0, 4) || b.slice(0, 4) !== todayStr().slice(0, 4) ? dRange(a, b) : a.slice(0, 7) === b.slice(0, 7) ? (a === b ? '' : (+a.slice(8)) + '–') + dShort(b) : dShort(a) + ' – ' + dShort(b); }      /* ปีเดียวกับวันนี้ไม่ต้องบอกปีซ้ำ */
+  var dayList = MX.dayList;
+  /* ช่วงที่เลือก: from..to = สิ่งที่แสดง · n = จำนวนเดือนที่เลื่อนไปหาช่วงก่อน · full = ทุกเดือนในช่วงจบแล้ว */
+  function xRange(Q) {
+    var t = todayStr(), a, b;
+    if (Q.kind === 'today') return { kind: 'today', from: t, to: t, months: [t.slice(0, 7)], n: 0, label: 'วันนี้' };
+    if (Q.kind === 'year') { a = t.slice(0, 4) + '-01'; b = t.slice(0, 7); } else if (Q.kind === 'custom') { a = state.from || Q.cm; b = state.to || Q.cm; } else { a = b = Q.months[0]; }
+    var end = b + '-' + pad2(monthEnd(b)), ms = [], m; for (m = a; m <= b; m = shiftYM(m, 1)) ms.push(m);
+    return { kind: Q.kind, from: a + '-01', to: minS(end, t), months: ms, n: Q.kind === 'year' ? 12 : ms.length, full: end < t, label: { month: 'เดือนนี้', last: 'เดือนก่อน', year: 'ปีนี้' }[Q.kind] || 'ช่วงที่กำหนด' };
+  }
+  function xHref(page, R) { return '#' + page + '?from=' + R.from + '&to=' + R.to + (R.kind === 'year' ? '&cmp=year' : ''); }
+
+  /* ---- สถานะของแหล่ง: live = อ่านสดรอบนี้ · backup = ผลที่อ่านสำเร็จก่อนหน้า · file = ไฟล์สรุป · fail = อ่านไม่ได้และไม่มีผลสำรอง · load = กำลังอ่าน ---- */
+  function xSnapAt(k) {
+    var x = k === 'incidents' ? extra('incidentsDaily') : k === 'lostfound' ? extra('lostfoundDaily') : k === 'cctv' ? mod('cctv') : k === 'anywheel' ? extra('anywheel') : null;
+    return (x && x.checkedAt) || (k === 'lostfoundYear' && (mod('lostfound') || {}).updated) || stampYmd(DATA.stats.generatedAt);
+  }
+  function stampYmd(s) { return s ? String(s).slice(0, 16).replace('T', ' ') : ''; }
+  function xState(k) {
+    if (!(AUTH.on && AUTH.user)) return { c: 'file', read: xSnapAt(k) };
+    if (k === 'cctv' || k === 'anywheel') {
+      var L = k === 'cctv' ? live.cc : live.aw; if (!L) return { c: 'load' };
+      if (L.readAt && !L.err) return { c: 'live', read: L.readAt };
+      var last = L.stale ? L.stale.at : L.lastOk, inf = { err: L.err, ref: L.ref, at: L.at, http: L.http };
+      return Object.assign(last ? { c: 'backup', read: last } : { c: 'fail', read: xSnapAt(k) }, inf);
+    }
+    if (live.readAt[k]) return { c: 'live', read: live.readAt[k] };
+    var e = live.errors && (live.errors[k] || live.errors.all), i = live.errInfo[k] || {}; if (!e) return { c: 'load' };
+    var ok = liveShownAt(k); return Object.assign(ok ? { c: 'backup', read: ok } : { c: 'fail', read: xSnapAt(k) }, { err: e, ref: i.ref, at: i.at, http: i.http });
+  }
+  function xWhen(s) { return !s ? 'ไม่ทราบเวลา' : s.slice(0, 10) === todayStr() && s.length > 10 ? s.slice(11, 16) + ' น.' : s.length > 10 ? dShort(s) + ' ' + s.slice(11, 16) + ' น.' : dLabel(s); }
+  function xReadTxt(s) { return s.c === 'load' ? 'กำลังอ่านข้อมูล…' : s.c === 'live' ? 'ระบบอ่านเมื่อ ' + xWhen(s.read) : s.c === 'backup' ? 'อ่านสำเร็จล่าสุด ' + xWhen(s.read) : s.c === 'fail' ? 'แสดงไฟล์สรุป ' + xWhen(s.read) : 'สร้างเมื่อ ' + xWhen(s.read); }
+
+  /* ---- การเปรียบเทียบ (กติกาใน metrics.js) ---- */
+  function xNoCmp(why) { return { state: 'none', code: 'nodata', why: why, cur: null, prev: null }; }
+  /* เรื่องที่นับเป็นรายการ (เหตุการณ์ L&F CCTV): ไม่มีแถว = ไม่มีรายการที่บันทึก เพราะอ่านครบทั้งแท็บ */
+  function xCountCmp(R, readDay, firstM, count, firstFull, what) { return R.kind === 'today' ? null : MX.countPeriod({ from: R.from, to: R.to, n: R.n, readDay: readDay, first: firstM, firstFull: !!firstFull, count: count, what: what }); }
+  function xSum(rows, a, b, f) { return rows.reduce(function (s, r) { return r.date >= a && r.date <= b ? s + f(r) : s; }, 0); }
+  function xToday(cnt, unit, R) { var t = R.from; return (t === todayStr() ? 'เมื่อวาน ' : 'วันก่อนหน้า ') + num(cnt(addDays(t, -1), addDays(t, -1))) + ' · 7 วันก่อนหน้ารวม ' + num(cnt(addDays(t, -7), addDays(t, -1))) + ' ' + unit; }
+  /* ช่วงของยอดหลักที่มีข้อมูลจริง: ไม่ก่อนวันแรกของข้อมูล (d0 = วันหรือเดือนแรก) และไม่เกินวันที่อ่าน */
+  function xSpan(R, d0, day) { d0 = String(d0 || ''); if (d0.length === 7) d0 += '-01'; var a = d0 > R.from ? d0 : R.from, b = minS(R.to, day); return a <= b ? [a, b] : null; }
+  function xCover(m, R, readDay, readTxt) {      /* ผลที่มียังไม่ถึงช่วงที่เลือก → ไม่มีตัวเลข (ไม่แสดง 0) */
+    if (m.st.c === 'load') { m.load = true; return false; }
+    if (readDay < R.from) { m.na = 'ยังไม่มีตัวเลขของช่วงนี้'; m.naSub = 'ผลที่มีอยู่อ่านเมื่อ ' + dLabel(readTxt).replace(/ /g, '\u00a0'); return false; }
+    if (readDay < minS(R.to, todayStr())) m.part = 'นับถึง ' + xWhen(readTxt) + ' เท่านั้น';      /* ผลที่มีครอบคลุมช่วงที่เลือกไม่ครบ */
+    return true;
+  }
+  /* complete ต้องเป็น true (อ่านครบทั้งแท็บ) จึงยืนยันยอดได้ — ไม่ครบ: วันนี้ไม่แสดงตัวเลข · ช่วงอื่นแสดงยอดเท่าที่อ่านได้ ระบุว่าอาจต่ำกว่าจริง และไม่เทียบ */
+  function xWhole(m, R, d) {
+    if (d.complete === true) return true; m.inc = true;
+    if (R.kind === 'today') { m.na = 'ยังยืนยันตัวเลขวันนี้ไม่ได้'; m.naSub = 'อ่านต้นทางไม่ครบ'; return false; }
+    m.part = 'อ่านต้นทางไม่ครบ ยอดอาจต่ำกว่าจริง'; return true;
+  }
+  /* รอบ 15.6: ไฟล์ข้อมูลเสริมไม่มา → การ์ดยังอยู่ที่เดิม รอผลอ่านสด หรือบอกว่ายังไม่มีตัวเลข (เดิมการ์ดหายไปทั้งใบโดยไม่บอก) */
+  function xNoFile(m) { if (m.st.c === 'load') m.load = true; else { m.na = 'ยังไม่มีตัวเลขของช่วงนี้'; m.naSub = 'ไฟล์ข้อมูลเสริมยังโหลดไม่สำเร็จ และอ่านข้อมูลสดไม่ได้'; } return m; }
+  function isAcc(r) { var c = incCat(r); return c === 'road' || c === 'gen' || c === 'work'; }
+  function xAcc(R) {
+    var d = extra('incidentsDaily'), M = mod('incidents'), m = { k: 'acc', src: 'incidents', title: 'อุบัติเหตุ', unit: 'ครั้ง', icon: 'alert', href: xHref('traffic', R), st: xState('incidents') }; if (!M) return null; if (!d) return xNoFile(m);
+    var rd = String(d.checkedAt || ''), day = rd.slice(0, 10), acc = function (r) { return isAcc(r) ? r.count : 0; }, cnt = function (a, b) { return xSum(d.rows, a, b, acc); };
+    m.daily = cnt; m.readDay = day; m.first = String((M.range || {}).from || '').slice(0, 7); m.dataTo = d.lastEntry ? 'รายการล่าสุด ' + dShort(d.lastEntry) : ''; var la = d.rows.reduce(function (x, r) { return isAcc(r) && r.count && r.date > x ? r.date : x; }, '');
+    if (!xCover(m, R, day, rd) || !xWhole(m, R, d)) return m;
+    var b = minS(R.to, day); m.v = cnt(R.from, b); m.span = xSpan(R, (M.range || {}).from, day);
+    m.subs = ['บาดเจ็บ ' + num(xSum(d.rows, R.from, b, function (r) { return isAcc(r) ? r.injured : 0; })) + ' คน', la && !R.full ? 'อุบัติเหตุล่าสุด ' + dShort(la) : null, 'เหตุการณ์ทุกประเภท ' + num(xSum(d.rows, R.from, b, function (r) { return r.count; }))];
+    m.unk = xSum(d.rows, R.from, b, function (r) { return r.unk || 0; }); m.noType = xSum(d.rows, R.from, b, function (r) { return r.type === 'ไม่ระบุประเภท' ? r.count : 0; });
+    if (R.kind === 'today') m.ref = xToday(cnt, 'ครั้ง', R); m.cmp = m.inc ? xNoCmp('อ่านต้นทางไม่ครบ') : xCountCmp(R, day, m.first, cnt); return m;
+  }
+  /* ตัวเลขหลัก การเทียบ และกราฟ ใช้ผลรายปีชุดเดียวกับหน้ารายละเอียด (แท็บรายปี + LF_New ของปีที่ยังไม่มีแท็บ · รอบ 15.2 รวมที่บริการ จึงข้ามปี พ.ศ. ได้)
+   * แท็บรายวัน (LF_New) ใช้เฉพาะเมื่อผลที่อ่านได้เป็นรุ่นเดิม ซึ่งไม่มียอดรายวันหรือยังไม่รองรับปีใหม่ */
+  function xLost(R) {
+    var y = mod('lostfound'), d = extra('lostfoundDaily'); if (!y) return null;
+    if (!d) return xNoFile({ k: 'lost', src: 'lostfoundYear', title: 'แจ้งของหาย', unit: 'รายการ', icon: 'search', href: xHref('lostfound', R), st: xState('lostfoundYear') });
+    var tdy = R.kind === 'today', lastM = R.months[R.months.length - 1], whole = !!y.years && !(y.quality || {}).fillErr, hasM = whole || y.monthly.some(function (r) { return r.month === lastM; }), yd = y.daily && hasM, key = tdy && !yd ? 'lostfound' : 'lostfoundYear', m = { k: 'lost', src: key, title: 'แจ้งของหาย', unit: 'รายการ', icon: 'search', href: xHref('lostfound', R), st: xState(key) };
+    var stD = xState('lostfound'), rd = String((tdy && !yd ? d.checkedAt : y.updated) || ''), day = rd.slice(0, 10), dDay = String(d.checkedAt || '').slice(0, 10), fy = y.monthly.length ? y.monthly[0].month : '', fyFull = /-01$/.test(fy), dFrom = String(d.from || '').slice(0, 7);
+    var mon = function (a, b, ty) { return y.monthly.reduce(function (s, r) { return r.month >= a.slice(0, 7) && r.month <= b.slice(0, 7) ? s + (r.byType[ty] || 0) : s; }, 0); }, cntD = function (a, b) { return xSum(d.rows, a, b, function (r) { return r.lost; }); }, cntY = function (a, b) { return xSum(y.daily, a, b, function (r) { return r.lost; }); };
+    var cnt = yd ? cntY : cntD, rows = yd ? y.daily : d.rows, le = yd && y.daily.length ? y.daily[y.daily.length - 1].date : d.lastEntry; m.daily = cnt; m.readDay = yd ? day : dDay; m.first = yd ? fy : dFrom; m.dataTo = le ? 'รายการล่าสุด ' + dShort(le) : '';
+    if (!xCover(m, R, day, rd)) return m;
+    if (tdy) { if (!yd && !xWhole(m, R, d)) return m; m.v = cnt(R.from, R.to); m.span = [R.from, R.to]; m.subs = ['เก็บของได้ ' + num(xSum(rows, R.from, R.to, function (r) { return r.found; }))]; m.ref = xToday(cnt, 'รายการ', R); return m; }
+    var dOk = d.complete === true && stD.c !== 'load' && stD.c !== 'fail' && dFrom && dFrom <= R.from.slice(0, 7) && dDay >= R.from;
+    if (dOk && !hasM && xSum(d.rows, lastM + '-01', R.to, function (r) { return r.lost + r.found + r.returnForms; }) > 0) {      /* แท็บรายปียังไม่มีเดือนนี้ (เช่น ข้ามปี พ.ศ.) → ใช้รายวันและแจ้งในรายการตรวจสอบ */
+      var dS = function (k) { return xSum(d.rows, R.from, R.to, function (r) { return r[k]; }); }; m.noYear = lastM; m.src = 'lostfound'; m.st = stD; m.v = dS('lost'); m.span = xSpan(R, dFrom, dDay); m.subs = ['เก็บของได้ ' + num(dS('found')), 'รับของคืน ' + num(dS('returnForms'))]; m.cmp = xCountCmp(R, dDay, m.first, cntD); return m; }
+    (y.years || []).forEach(function (x) { if (!(String(+R.from.slice(0, 4) + 543) <= x.year && x.year <= String(+R.to.slice(0, 4) + 543))) return; if (x.source !== 'tab') { m.fill = x.year; m.fillTab = x.tab || ''; m.scope = 'ปี ' + x.year + ' นับจาก LF_New ไม่รวมแบบฟอร์มเดิม'; } else if (x.added) m.added = { year: x.year, n: x.added }; });
+    m.span = xSpan(R, yd && y.daily.length ? y.daily[0].date : fy, day);
+    if (R.whole === false && !yd) { m.na = 'ไม่มียอดรายวันของช่วงนี้'; m.naSub = 'ผลที่มีเป็นยอดรายเดือน'; return m; }
+    if (R.whole === false) { m.v = cntY(R.from, minS(R.to, day)); m.subs = ['เก็บของได้ ' + num(xSum(y.daily, R.from, R.to, function (r) { return r.found; }))]; }      /* ลิงก์ที่ไม่เต็มเดือน: นับรายวัน (รับของคืนมีเฉพาะยอดรายเดือน) */
+    else { m.v = mon(R.from, R.to, 'สิ่งของสูญหาย'); m.subs = ['เก็บของได้ ' + num(mon(R.from, R.to, 'พบสิ่งของ')), 'รับของคืน ' + num(mon(R.from, R.to, 'รับของคืน'))]; m.noType = mon(R.from, R.to, '(ไม่ระบุประเภท)'); }
+    m.cmp = !yd && !(R.full && day > R.to) && stD.c === 'load' ? xNoCmp('กำลังอ่านยอดรายวัน') : MX.lostPeriod({ from: R.from, to: R.to, n: R.n, year: yd ? y : { monthly: y.monthly }, readDay: day, day: stD.c === 'fail' ? null : d, dayRead: dDay });
+    if (dOk && dDay === day) { var dv = cntD(R.from, minS(R.to, dDay)); if (dv > m.v) m.mismatch = { day: dv, year: m.v }; }      /* แท็บรายปีมากกว่าได้ เพราะรวมรายการจากแบบฟอร์มเดิม · แจ้งเฉพาะเมื่อ LF_New มีรายการที่แท็บรายปีไม่มี */
+    return m;
+  }
+  function xCctv(R) {
+    var c = mod('cctv'), m = { k: 'cctv', src: 'cctv', title: 'คำขอดูกล้อง CCTV', unit: 'คำขอ', icon: 'camera', href: xHref('cctv', R), st: xState('cctv') }; if (!c) return null;
+    var rd = String(c.readAt || c.checkedAt || c.updated || ''), day = rd.slice(0, 10), rows = c.monthly || [], inM = function (a, b) { return rows.filter(function (r) { return r.month >= a.slice(0, 7) && r.month <= b.slice(0, 7); }); };
+    var tot = function (list, f) { return list.reduce(function (s, r) { return s + (f(r) || 0); }, 0); }, daily = c.daily ? function (a, b) { return xSum(c.daily, a, b, function (r) { return r.count; }); } : null;
+    m.daily = daily; m.readDay = day; m.first = (c.range || {}).from || ''; m.dataTo = c.updated ? 'คำขอล่าสุด ' + dShort(c.updated) : ''; m.q = c.quality;
+    if (!xCover(m, R, day, rd)) return m;
+    if (R.kind === 'today') { if (!daily) { m.na = 'ไม่มียอดรายวัน'; m.naSub = 'ต้นทางให้เฉพาะยอดรายเดือน'; return m; } m.v = daily(R.from, R.to); m.span = [R.from, R.to]; m.ref = xToday(daily, 'คำขอ', R); return m; }
+    var L = inM(R.from, R.to); m.span = xSpan(R, m.first, day);
+    if (R.whole === false && !daily) { m.na = 'ไม่มียอดรายวัน'; m.naSub = 'ต้นทางให้เฉพาะยอดรายเดือน'; return m; }
+    if (R.whole === false) m.v = daily(R.from, minS(R.to, day));      /* ลิงก์ที่ไม่เต็มเดือน: นับรายวัน (ผลปิดเคส/พบภาพมีเฉพาะยอดรายเดือน) */
+    else { m.v = tot(L, function (r) { return r.count; }); m.subs = ['ปิดเคส ' + num(tot(L, function (r) { return (r.byStatus || {})['ปิดเคส']; })), 'พบภาพ ' + num(tot(L, function (r) { return (r.footage || {})['พบภาพ']; }))]; }
+    m.cmp = MX.cctvPeriod({ from: R.from, to: R.to, n: R.n, cctv: c, readDay: day }); return m;
+  }
+  /* รถเข้า/หมวก: ต้นทางเป็นรายวัน วันที่ไม่มีแถว = ไม่มีข้อมูล · ค่าหลัก = ยอดสะสมทุกประตูที่บันทึก พร้อมค่าเฉลี่ยต่อวันที่มีข้อมูล (เท่ากับหน้ารายละเอียด) */
+  function xGate(R, key) {
+    var g = mod('gate'), hel = key === 'helmet', u = hel ? 'ราย' : 'คัน', m = { k: key, src: 'gate', title: hel ? 'ผู้ไม่สวมหมวกนิรภัย' : 'รถเข้า', unit: u, icon: hel ? 'helmet' : 'car', href: xHref('gate', R), st: xState('gate') }; if (!g || !g.daily || !g.daily.length) return null;
+    /* รอบ 15.4: “ล่าสุด” = วันล่าสุดที่มีค่าของเรื่องนี้ (วันที่มีแถวแต่ช่องหมวกว่าง ไม่ใช่ 0 ราย) · lastDay = แถวล่าสุดของต้นทาง ใช้ตรวจวันขาด */
+    var K = MX.withVal(g.daily, key), L = K[K.length - 1], last = L ? L.date : ''; m.dataTo = last ? 'ข้อมูลถึง ' + dShort(last) : 'ช่องนี้ยังไม่มีค่าในต้นทาง'; m.lastDay = g.daily[g.daily.length - 1].date; m.avgUnit = u + '/วัน';
+    if (m.st.c === 'load') { m.load = true; return m; }
+    var rows = MX.inDays(g.daily, R.from, R.to), S = MX.gateSum(rows, key), V = MX.withVal(rows, key), ref = MX.inDays(g.daily, R.from.slice(0, 7) + '-01', R.to.slice(0, 7) + '-31');
+    if (!S.days) { m.na = R.kind !== 'today' ? 'ยังไม่มีข้อมูลของช่วงนี้' : R.from === todayStr() ? 'ยังไม่มีข้อมูลวันนี้' : 'ไม่มีข้อมูลของวันนั้น'; m.naSub = (rows.length ? 'ช่อง' + (hel ? 'หมวก' : 'รถเข้า') + 'ว่างในต้นทาง (ไม่ใช่ 0) · ' : '') + (L ? 'ล่าสุด ' + dShort(last) + ': ' + num(MX.gateVal(key, L)) + ' ' + u : ''); return m; }
+    m.v = S.total; m.span = xSpan(R, g.daily[0].date, V[V.length - 1].date); if (R.kind !== 'today') m.avg = ['เฉลี่ย ' + MX.avgTxt(S.avg) + ' ' + m.avgUnit, 'จาก ' + S.days + ' วันที่มีข้อมูล'];
+    m.subs = hel ? ['จำนวนตามข้อมูลที่เจ้าหน้าที่บันทึก'] : ['รถยนต์ ' + gv(MX.gateSum(rows, 'c')), 'จยย. ' + gv(MX.gateSum(rows, 'm'))];
+    /* ขอบเขตของยอดตามจริง: วันที่ช่องของเรื่องนี้ว่างทั้งวัน และวันที่มีค่าเพียงบางประตู */
+    var sc = MX.scopeOf(rows, g.gates, ref), nb = rows.length - V.length, P = sc.part[key], pd = Object.keys(P); m.scope = [nb ? 'ช่องว่างทั้งวัน ' + nb + ' วัน (ไม่นับเป็น 0)' : '', pd.length === 1 ? dShort(pd[0]) + ' ' + P[pd[0]] : pd.length ? pd.length + ' วันมีค่าไม่ครบทุกประตู' : ''].filter(Boolean).join(' · ');
+    m.cov = xGateCover(R, g); if (R.kind !== 'today') m.cmp = MX.gatePeriod({ gate: g, kind: key, from: R.from, to: R.to, n: R.n, today: todayStr() }); return m;
+  }
+  function xGateCover(R, g) {      /* วันที่ควรมีข้อมูลแล้ว = ถึงวันก่อนวันที่ระบบอ่าน (แถวของวันที่อ่านยังไม่ถือว่าขาด · ผลสำรองไม่ตัดสินวันหลังจากนั้น) */
+    var a = R.from < g.daily[0].date ? g.daily[0].date : R.from, rd = String(xState('gate').read || '').slice(0, 10) || todayStr(), b = minS(R.to, addDays(minS(rd, todayStr()), -1)), by = {}, miss = [], d; g.daily.forEach(function (r) { by[r.date] = 1; });
+    for (d = a; d <= b; d = addDays(d, 1)) if (!by[d]) miss.push(d);
+    return { have: Math.max(0, a > b ? 0 : dayDiff(a, b) - miss.length), all: a > b ? 0 : dayDiff(a, b), miss: miss };
+  }
+  /* 0 ที่มาจากผลซึ่งยังครอบคลุมช่วงที่เลือกไม่ครบ ยังไม่ใช่ 0 ของทั้งช่วง → ไม่แสดงเป็นตัวเลขหลัก */
+  function xAll(R) { return [xAcc(R), xGate(R, 'helmet'), xGate(R, 'cars'), xLost(R), xCctv(R)].filter(Boolean).map(function (m) { if (m.v === 0 && m.part) { m.na = 'ยังไม่มีตัวเลขครบช่วงนี้'; m.naSub = m.part + ' พบ 0 ' + m.unit; m.part = ''; m.cmp = null; } return m; }); }
+
+  /* ---- การ์ดตัวเลขหลัก ----
+   * รอบ 15.4: เรียงเป็น ชื่อ → ยอดพร้อมหน่วย → ช่วงของยอดและสถานะการอ่าน → ผลการเทียบพร้อมช่วงที่ใช้เทียบ · ข้อความที่เปลี่ยนความหมายของยอดเห็นเสมอ (xWarn และเหตุผลแบบสั้น)
+   * เลขที่ใช้เทียบ ค่าเฉลี่ย ส่วนประกอบของยอด เหตุผลเต็ม และที่มา อยู่ในส่วนที่กดขยาย (xMore) — เปิดค้างไว้เมื่อข้อมูลรีเฟรชหรือเปลี่ยนช่วง · พิมพ์แล้วแสดงครบ */
+  function xChip(st, at) { return el('span', { class: 'xs xs-' + st.c }, [el('i', { 'aria-hidden': 'true' }), X_ST[st.c] + (at ? ' ' + at : '')]); }
+  /* “ลดลง 2 ครั้ง (28.6%)” — สีบอกดีขึ้น/แย่ลงเฉพาะเรื่องที่ตีความได้ (MX.toneOf) · ยังไม่สรุปแนวโน้ม = ไม่มีลูกศร · ผลเฉพาะบางประตู (lead) ใช้สีกลาง เพราะยังไม่ใช่ผลของทั้งเรื่อง */
+  function xTrendP(m, c, lead) {
+    var dir = c.state === 'none' || !c.diff ? '' : c.diff > 0 ? 'up' : 'down', u = m.avgUnit || m.unit;
+    return el('p', { class: 'xk-dt ' + (c.state === 'none' ? 'none' : lead ? 'flat' : MX.toneOf(m.k, c)) }, [dir ? el('i', { class: 'xk-ar ' + dir, 'aria-hidden': 'true' }) : null, el('span', {}, phr((lead ? [lead] : []).concat([MX.trendTxt(c, u)])))]);
+  }
+  function phr(list) { return list.map(function (t, i) { return [i ? ' ' : '', el('span', { class: 'ph1', text: t })]; }).reduce(function (a, x) { return a.concat(x); }, []); }      /* ตัดบรรทัดเฉพาะระหว่างวลี */
+  function xUse(m, c) {      /* เลขของสองช่วง: ใช้เทียบจริง หรือยอดที่บันทึกพร้อมจำนวนวันที่มีข้อมูล (ยังไม่สรุป) */
+    var S = MX.sides(c, m.avgUnit || m.unit); if (!S) return null; var n0 = S.rows[0].note, same = /^ครบ/.test(n0) && n0 === S.rows[1].note;      /* ครบทุกวันเท่ากันทั้งสองช่วง: บอกครั้งเดียวที่หัวข้อ */
+    return el('div', { class: 'xk-use' }, [el('p', { text: S.sum ? 'ยอดที่บันทึกของสองช่วง' + (same ? ' (' + n0 + ')' : '') : S.avg ? 'ค่าเฉลี่ยที่ใช้เทียบ' : 'เลขที่ใช้เทียบ' }), el('dl', {}, S.rows.map(function (r) {
+      return el('div', {}, [el('dt', { text: dShortR(r.a, r.b) }), el('dd', {}, [el('b', { text: r.t }), ' ' + r.u]), r.note && !S.avg && !same ? el('dd', { class: 'n', text: r.note }) : null]); }))]);
+  }
+  function xCmpNode(m) {      /* รายละเอียดการเทียบในส่วนขยาย (ผลหลักอยู่บนการ์ดแล้ว) */
+    var c = m.cmp; if (!c) return null; var sub = c.sub && c.sub.cmp.state === 'ok' ? c.sub : null, q = sub && sub.cmp, U = xUse(m, c), why = c.why && (U || sub) ? el('p', { class: 'xk-why', text: MX.whyTxt(c) }) : null;      /* ผลเฉพาะประตูที่ยังมีข้อจำกัด ดูที่หน้ารายละเอียด */
+    if (!U && !sub) return null; return el('div', { class: 'xk-d' }, (c.state === 'none' ? [why, U] : [U, why]).concat(sub ? [xTrendP(m, q, MX.subName(sub)), el('p', { class: 'xk-why', text: 'เทียบค่าเฉลี่ย ' + MX.cmpAvg(q, q.cur) + ' กับ ' + MX.cmpAvg(q, q.prev) + ' ' + m.avgUnit })] : []));
+  }
+  function xHasCmp(m) { return !!m.cmp && !!(MX.sides(m.cmp, m.avgUnit || m.unit) || (m.cmp.sub && m.cmp.sub.cmp.state === 'ok')); }      /* มีเลขของสองช่วงให้ดูหรือไม่ */
+  function xTop(m) {      /* บนการ์ด: ผลการเทียบ แล้วบอกช่วงที่ใช้เทียบจริง (คนละช่วงกับยอดหลักได้) หรือเหตุผลที่ยังไม่สรุป */
+    var c = m.cmp; if (m.ref) return [el('p', { class: 'xk-ref', text: m.ref })]; if (!c) return []; var S = c.state === 'none' ? null : MX.sides(c, m.avgUnit || m.unit), w = MX.whyShort(c);
+    return [xTrendP(m, c), S || w ? el('p', { class: 'xk-vs' }, phr([S ? 'เทียบ ' + dShortR(S.rows[0].a, S.rows[0].b) : '', S ? 'กับ ' + dShortR(S.rows[1].a, S.rows[1].b) : '', w].filter(Boolean))) : null];
+  }
+  function xWarn(m) { var c = m.cov, o = [m.part, m.na ? '' : m.scope]; if (c && !m.na && c.have < c.all) o.push('มีข้อมูล ' + num(c.have) + ' จาก ' + num(c.all) + ' วัน'); return o.filter(Boolean); }
+  function xMoreKids(m, full) {
+    var c = xCmpNode(m), has = [m.avg && !m.na ? el('p', { class: 'xk-avg' }, phr(m.avg)) : null, m.subs && !m.na ? el('p', { class: 'xk-s' }, m.subs.filter(Boolean).map(function (t) { return el('span', { text: t }); })) : null].filter(Boolean), one = function (cls, t, kids) { return el('div', { class: cls }, [el('h4', { text: t })].concat(kids)); };
+    return [c ? one('xm-c', 'เทียบกับช่วงก่อน', [c]) : null, has.length ? one('xm-s', 'ในยอดนี้', has) : null,
+      one('xm-f', 'ที่มา', [el('p', { class: 'xk-f' }, phr([X_SRC[m.src] + ' ·', xReadTxt(m.st) + (m.dataTo ? ' ·' : ''), m.dataTo].filter(Boolean))), m.st.err ? el('p', { class: 'xc-err', text: 'สาเหตุ: ' + srcWhy(m.st.err) }) : null, !full && m.href ? el('p', {}, [el('a', { class: 'more', href: m.href, 'data-fk': 'kl:' + m.k, text: 'เปิดหน้ารายละเอียด' })]) : null])].filter(Boolean);
+  }
+  function xIsOpen(m) { return !!(state.xOpen || {})[m.k] && !m.load; }
+  function xMore(m) {      /* จอกว้าง: แถวเต็มความกว้างใต้การ์ด · จอแคบ: ต่อท้ายการ์ดนั้น */
+    return el('section', { class: 'card xk-more', id: 'xkm-' + m.k, 'data-k': m.k, 'aria-label': (xHasCmp(m) ? 'การเทียบและที่มาของ' : 'ที่มาของ') + m.title, hidden: xIsOpen(m) ? null : '' }, [el('h3', { class: 'xm-t' }, [ic(m.icon, 18), m.title])].concat(m.load ? [] : xMoreKids(m)));
+  }
+  function xToggle(m) {
+    var t = xHasCmp(m) ? 'ดูการเทียบ' : 'ดูที่มา', b = el('button', { type: 'button', class: 'xk-tg', 'data-fk': 'kt:' + m.k, 'aria-expanded': String(xIsOpen(m)), 'aria-controls': 'xkm-' + m.k, 'aria-label': t + ' ' + m.title, onclick: function () {
+      var on = b.getAttribute('aria-expanded') !== 'true', n = $('xkm-' + m.k); (state.xOpen = state.xOpen || {})[m.k] = on; b.setAttribute('aria-expanded', String(on)); b.closest('.xk').classList.toggle('open', on); if (n) n.hidden = !on; } }, [t, ic('chev', 16)]); return b;
+  }
+  function xCard(m, i, full) {      /* full = หน้ารายละเอียดที่กดมาจากการ์ด แสดงครบโดยไม่ต้องกด */
+    var kids = [el('h3', {}, [el('span', { class: 'xk-i', 'aria-hidden': 'true' }, [ic(m.icon, 18)]), m.href ? el('a', { href: m.href, 'data-fk': 'k:' + m.k, text: m.title }) : el('span', { text: m.title })])];
+    if (m.load) kids.push(el('div', { class: 'xk-sk', role: 'status', 'aria-label': 'กำลังอ่าน ' + m.title }, [el('i'), el('i'), el('i')]));
+    else kids.push(m.na ? el('div', { class: 'xk-na' }, [m.na, m.naSub ? el('span', { text: m.naSub }) : null]) : el('p', { class: 'xk-n' }, [el('b', { class: 'xk-v', text: num(m.v) }), ' ', el('span', { text: m.unit })]));
+    kids.push(el('p', { class: 'xk-rg' }, [m.span && !m.na && !m.load ? el('span', { text: 'ยอดที่บันทึก ' + dShortR(m.span[0], m.span[1]) }) : null, ' ', xChip(m.st, m.st.c === 'live' ? xWhen(m.st.read) : ''), m.st.c === 'live' ? null : ' ', m.st.c === 'live' ? null : el('span', { class: 'xk-at', text: xReadTxt(m.st) })]));
+    if (!m.load) kids = kids.concat([el('div', { class: 'xk-t' }, xTop(m))], xWarn(m).map(function (t) { return el('p', { class: 'xk-cov', text: t }); }));
+    if (!m.load && !full) kids.push(xToggle(m)); var at = { class: 'card xk' + (full ? ' full' : xIsOpen(m) ? ' open' : ''), 'data-k': m.k, 'data-state': m.st.c, 'data-i': String(i) };
+    return el('article', at, full ? [el('div', { class: 'xk-a' }, kids), m.load ? null : el('div', { class: 'xk-b' }, xMoreKids(m, true))] : kids);
+  }
+  /* วาดส่วนหนึ่งใหม่แล้วคืน focus ให้จุดเดิม (data-fk) โดยไม่เลื่อนหน้า */
+  function byFk(root, k) { return [].filter.call(root.querySelectorAll('[data-fk]'), function (n) { return n.getAttribute('data-fk') === k; })[0] || null; }
+  function keepFocus(root, draw) {
+    var a = document.activeElement, k = a && root.contains(a) && a.getAttribute ? a.getAttribute('data-fk') : null; draw(); if (!k) return; var n = byFk(root, k); if (n && n !== document.activeElement) n.focus({ preventScroll: true });
+  }
+
+  /* ---- ข้อมูลที่ต้องตรวจสอบ: sev 1 = กระทบตัวเลขที่แสดงอยู่ · 2 = ควรรู้ ---- */
+  function xChecks(R, ms) {
+    var out = [], g = mod('gate'), by = {}, add = function (sev, title, eff, todo, href, why) { out.push({ sev: sev, t: title, e: eff, d: todo, href: href, w: why }); }, seen = {}; ms.forEach(function (m) { by[m.k] = m; });
+    var srcs = R.kind === 'today' ? ['incidents', 'gate', 'lostfound', 'cctv'] : ['incidents', 'gate', 'lostfoundYear', 'lostfound', 'cctv'];
+    var bad = {}; srcs.forEach(function (k) { var s = xState(k); if (s.c !== 'fail' && s.c !== 'backup') return; var why = srcWhy(s.err), g = s.c + '|' + why; (bad[g] = bad[g] || { c: s.c, why: why, k: [], r: [] }).k.push(X_SRC[k]); if (bad[g].r.indexOf(s.read) < 0) bad[g].r.push(s.read); });
+    Object.keys(bad).forEach(function (g) { var o = bad[g], one = o.k.length === 1, at = o.r.length === 1 ? ' ' + dLabel(o.r[0]) : 'ตามเวลาที่ระบุบนการ์ด', who = one ? '' : o.k.join(' · ') + ' — ';      /* หลายแหล่งล้มด้วยสาเหตุเดียวกัน = เรื่องเดียว */
+      add(1, one ? o.k[0] + (o.c === 'fail' ? ': อ่านไม่สำเร็จ' : ': ใช้ผลสำรอง') : (o.c === 'fail' ? 'อ่านไม่สำเร็จ ' : 'ใช้ผลสำรอง ') + o.k.length + ' แหล่ง',
+        who + (o.c === 'fail' ? 'มีเพียงไฟล์สรุป' + at + ' จึงยังไม่ยืนยันยอดหลังจากนั้น' : 'ตัวเลขเป็นผลที่อ่านได้เมื่อ' + at + ' ยังไม่รวมรายการหลังจากนั้น'), '', null, o.why); });
+    ms.forEach(function (m) { if (m.inc) add(1, X_SRC[m.src] + ': อ่านต้นทางไม่ครบ', R.kind === 'today' ? 'จึงยังไม่แสดงตัวเลขของวันนี้' : 'ยอดอาจต่ำกว่าจริง และไม่ใช้เทียบช่วงก่อน', '', null, 'ต้นทางส่งข้อมูลมาไม่ครบทั้งแท็บ');
+      else if (m.st.c === 'file' && m.readDay && m.k !== 'cctv' && m.readDay < minS(R.to, todayStr())) add(1, X_SRC[m.src] + ': ไฟล์สรุปยังไม่ถึงวันนี้', 'มีข้อมูลถึง ' + dLabel(m.readDay) + ' รายการหลังจากนั้นยังไม่รวม', '', null, 'หน้านี้เปิดจากไฟล์สรุป ไม่ได้อ่านต้นทาง'); });
+    if (g && by.cars && !by.cars.load && R.kind === 'today') { var tl = [], rdG = minS(String(xState('gate').read || '').slice(0, 10) || todayStr(), todayStr()); for (var dd = addDays(by.cars.lastDay, 1); dd < rdG; dd = addDays(dd, 1)) tl.push(dd);
+      if (tl.length) add(2, 'รถเข้า/หมวก: ยังไม่บันทึก ' + tl.length + ' วันก่อนหน้า', dayList(tl, 3) + ' ยังไม่มีแถวในต้นทาง', 'ผู้บันทึกข้อมูลประตูเติมข้อมูลของวันดังกล่าว', by.cars.href); }
+    if (g && by.helmet && !by.helmet.load && R.kind !== 'today') {
+      var cv = by.helmet.cov, href = by.helmet.href.replace('#gate?', '#gate/pending?'), GC = [['รถเข้า', by.cars], ['ผู้ไม่สวมหมวก', by.helmet]].filter(function (x) { return x[1] && x[1].cmp; }), has = function (code) { return GC.some(function (x) { return (x[1].cmp.reasons || []).some(function (r) { return r.code === code; }); }); }, noT = has('cover') ? 'ไม่นับเป็น 0 และยังไม่สรุปแนวโน้มเพราะวันไม่ครบ' : 'ไม่นับเป็น 0 ในค่าเฉลี่ย', B = MX.base(R.from, R.to, R.n, addDays(minS(by.helmet.lastDay, R.to), 1)), P = B && B.pa >= g.daily[0].date ? [B.pa, B.pb] : null, one = function (d) { return +d.slice(8) + ' ' + TH_M[+d.slice(5, 7) - 1]; };
+      var pm = P ? xGateCover({ from: P[0], to: P[1] }, g).miss : [];      /* วันขาดของช่วงที่ใช้เทียบ: ค่าเฉลี่ยคิดจากวันที่มีข้อมูลเท่านั้น จึงต้องบอกด้วย */
+      if (cv && cv.miss.length) { var late = cv.miss.filter(function (d) { return d > by.helmet.lastDay; }), gap = cv.miss.filter(function (d) { return d < by.helmet.lastDay; });
+        add(1, 'รถเข้า/หมวก: ไม่มีข้อมูล ' + cv.miss.length + ' วัน', [gap.length ? 'ขาด ' + dayList(gap, 3) : '', late.length ? 'ยังไม่บันทึก ' + dayList(late, 3) : '', pm.length ? 'ช่วงก่อนที่ใช้เทียบขาด ' + dayList(pm, 3) : ''].filter(Boolean).join(' · ') + ' — ' + noT, 'ตรวจแบบบันทึกของวันนั้น', href); }
+      else if (pm.length) add(2, 'รถเข้า/หมวก: ช่วงก่อนที่ใช้เทียบไม่มีข้อมูล ' + pm.length + ' วัน', dayList(pm, 3) + ' — ' + noT, 'ตรวจแบบบันทึกของวันนั้น', href);
+      /* ค่าผิดสังเกต: บอกวันที่ ประตู และค่าที่บันทึกจริงทั้งสองค่า — ไม่ตัดออกจากยอดรวม และไม่สรุปสาเหตุ */
+      var odd = MX.helmetOdd(MX.inDays(g.daily, R.from, R.to), g.gates); if (odd.length) add(1, 'หมวกนิรภัย: ค่าที่ต้องตรวจสอบ ' + odd.length + ' รายการ', odd.slice(-3).map(function (o) { return one(o.date) + (o.gate ? ' ประตู ' + o.gate : '') + ' จยย. ' + (o.m == null ? 'ว่าง' : num(o.m) + ' คัน') + ' ไม่สวมหมวก ' + num(o.h) + ' ราย'; }).join(' · ') + (odd.length > 3 ? ' และอีก ' + (odd.length - 3) + ' รายการ' : '') + ' — ยังไม่ทราบสาเหตุ ยอดที่แสดงนับตามที่บันทึก', 'ตรวจแบบบันทึกของวันนั้น', href);
+      /* ค่า 0 และช่องว่างรายประตูที่ทำให้ยังสรุปแนวโน้มไม่ได้ · รายการครบทุกวันอยู่ที่หน้ารายละเอียด */
+      var zt = GC.filter(function (x) { return (x[1].cmp.zero || []).length; }).map(function (x) { return [x[0], MX.zeroTxt(x[1].cmp.zero)]; }), gp = GC.map(function (x) { return [x[0], (x[1].cmp.reasons || []).filter(function (r) { return r.code === 'scope' || r.code === 'blank'; }).map(function (r) { return r.text; }).join(' และ')]; }).filter(function (x) { return x[1]; }), two = function (L) { return L.length === 2 && L[0][1] === L[1][1] ? L[0][0] + 'และ' + L[1][0] + ': ' + L[0][1] : L.map(function (x) { return x[0] + ': ' + x[1]; }).join(' / '); };
+      if (zt.length) add(1, 'รถเข้า/หมวก: ค่า 0 รายประตูรอยืนยัน', two(zt) + ' — ยอดที่แสดงนับตามที่บันทึกทุกประตู แต่ยังไม่สรุปแนวโน้ม', 'ผู้บันทึกยืนยันว่า 0 คือไม่มีรถ หรือไม่ได้นับ', href);
+      if (gp.length) add(1, 'รถเข้า/หมวก: บางประตูมีข้อมูลไม่ครบสองช่วง', two(gp) + ' — ยอดที่แสดงนับตามที่บันทึก แต่ยังไม่สรุปแนวโน้ม', 'ตรวจแบบบันทึกของประตูดังกล่าว', href);
+      /* รอบ 15.4: แยกแถวซ้ำที่ค่าไม่ตรงกัน (พักข้อสรุปแนวโน้มของเรื่องนั้น) ออกจากแถวซ้ำที่ค่าเท่ากัน */
+      var dA = MX.pending(g, R.from, R.to).dup, dP = P ? MX.pending(g, P[0], P[1]).dup : [], dAll = dA.concat(dP), cf = dAll.filter(function (x) { return x.cars.length || x.helmet.length; }), dt = function (L) { return dayList(L.map(function (x) { return x.date; })); }, on = [['รถเข้า', 'cars'], ['หมวก', 'helmet']].filter(function (k) { return cf.some(function (x) { return x[k[1]].length; }); }).map(function (k) { return k[0]; }).join('และ');
+      if (dAll.length) add(dA.length || cf.length ? 1 : 2, 'รถเข้า/หมวก: วันที่ซ้ำ ' + dAll.length + ' วัน', dt(dAll) + ' มีมากกว่า 1 แถว ยอดที่แสดงใช้แถวหลังสุด ไม่บวกซ้ำ' + (cf.length ? ' · ค่า' + on + 'ของแต่ละแถวไม่ตรงกัน' + (cf.length < dAll.length ? ' ' + dt(cf) : '') + ' จึงยังไม่สรุปแนวโน้ม' + on : ' · ค่าเท่ากันทุกแถว') + (dA.length ? '' : ' (อยู่ในช่วงก่อนที่ใช้เทียบ)'), 'เจ้าของข้อมูลยืนยันแถวที่ถูกต้อง', href);
+      var none = MX.pending(g, R.from, R.to).none; if (none.length) add(1, 'รถเข้า/หมวก: ช่องว่างทั้งวัน', none.map(function (x) { return x.kind + ' ' + dayList(x.days, 3); }).join(' · ') + ' — มีแถวแต่ไม่ได้กรอกช่องนี้ ไม่นับเป็น 0', 'ตรวจแบบบันทึกของวันนั้น', href);
+    }
+    if (by.acc && by.acc.unk) add(1, 'เหตุการณ์: ไม่ได้กรอกจำนวนผู้บาดเจ็บ ' + num(by.acc.unk) + ' เหตุ', 'ระบุว่ามีผู้บาดเจ็บแต่ไม่มีจำนวน ยอดผู้บาดเจ็บจึงอาจต่ำกว่าจริง', 'เติมจำนวนในรายงานเหตุการณ์', by.acc.href);
+    if (by.acc && by.acc.noType) add(2, 'เหตุการณ์: ไม่ระบุประเภท ' + num(by.acc.noType) + ' เหตุ', 'ไม่ถูกนับเป็นอุบัติเหตุ', 'ระบุประเภทในรายงานเหตุการณ์', by.acc.href);
+    if (by.lost && by.lost.noYear) add(1, 'Lost & Found: แท็บรายปียังไม่มี ' + mLabel(by.lost.noYear), 'หน้านี้ใช้ยอดรายวันแทน แต่หน้ารายละเอียดยังอ่านแท็บรายปี ตัวเลขสองหน้าจึงอาจไม่ตรงกัน', 'ผู้ดูแลตรวจว่าระบบเปลี่ยนไปใช้แท็บของปีใหม่แล้ว', by.lost.href);
+    if (by.lost && by.lost.fill) { var emp = by.lost.fillTab === 'empty'; add(2, emp ? 'Lost & Found: แท็บรายปี พ.ศ. ' + by.lost.fill + ' ยังว่าง' : 'Lost & Found: ยังไม่ได้เชื่อมแท็บรายปี พ.ศ. ' + by.lost.fill, 'นับจาก LF_New ให้แล้ว แต่ยังไม่รวมรายการจากแบบฟอร์มเดิมของปีนี้', emp ? 'ตรวจสูตรของแท็บรายปีในชีท' : 'สร้างแท็บรายปีของปีใหม่ แล้วแจ้งผู้ดูแลให้เชื่อมแหล่งอ่าน', by.lost.href); }
+    if (by.lost && by.lost.added) add(2, 'Lost & Found: แท็บรายปี พ.ศ. ' + by.lost.added.year + ' ยังมาไม่ครบ', 'มี ' + num(by.lost.added.n) + ' รายการใน LF_New ที่แท็บรายปียังไม่มี นับรวมให้แล้วตามเลขอ้างอิง ไม่นับซ้ำ', 'ตรวจสูตรของแท็บรายปีในชีท', by.lost.href);
+    if (by.lost && by.lost.mismatch) add(2, 'Lost & Found: แท็บรายปีมีรายการน้อยกว่า LF_New', 'แท็บรายปี ' + num(by.lost.mismatch.year) + ' · LF_New ' + num(by.lost.mismatch.day) + ' รายการ หน้านี้ใช้แท็บรายปี', 'ตรวจแท็บ “รอตรวจสอบปี” ในชีท', by.lost.href);
+    if (by.lost && by.lost.noType) add(2, 'Lost & Found: ไม่ระบุประเภท ' + num(by.lost.noType) + ' รายการ', 'ไม่ถูกนับเป็นแจ้งหาย เก็บได้ หรือรับคืน', 'ระบุประเภทในแท็บรายปี', by.lost.href);
+    var q = by.cctv && by.cctv.q; if (q && (q.noRef || q.noDate)) add(2, 'CCTV: แถวที่จัดเข้าช่วงไม่ได้ ' + num((q.noRef || 0) + (q.noDate || 0)) + ' แถว', 'ไม่มีเลขอ้างอิงหรือวันที่ จึงไม่อยู่ในยอดรายเดือน', 'ตรวจแถวดังกล่าวใน CCTV_Requests', by.cctv.href);
+    return out.sort(function (a, b) { return a.sev - b.sev; });
+  }
+  function xCheckBox(R, ms) {
+    var loading = ms.some(function (m) { return m.load; }), list = xChecks(R, ms), n1 = list.filter(function (x) { return x.sev === 1; }).length, max = 4, open = !!state.xMore, shown = open ? list : list.slice(0, max), any = live.errors || (live.cc && live.cc.err);
+    var box = el('section', { class: 'card xc', id: 'sec-check', 'aria-label': 'ข้อมูลที่ต้องตรวจสอบ' }, [el('div', { class: 'xc-h' }, [el('h2', { text: 'ข้อมูลที่ต้องตรวจสอบ' }), el('span', { class: 'xc-n' + (n1 ? ' on' : ''), text: loading ? 'กำลังตรวจ…' : list.length ? list.length + ' เรื่อง' : 'ไม่พบ' })])]);
+    if (list.length) box.appendChild(el('ul', { class: 'xc-l' }, shown.map(function (x) { return el('li', { class: 's' + x.sev }, [el('strong', {}, [x.href ? el('a', { href: x.href, 'data-fk': 'c:' + x.t, text: x.t }) : x.t]), el('p', { text: x.e }), x.d || x.w ? el('p', { class: 'xc-do' }, [el('b', { text: x.d ? 'ต้องทำ ' : 'สาเหตุ ' }), x.d || x.w]) : null]); })));
+    else if (!loading) box.appendChild(el('p', { class: 'xc-ok', text: (ms.every(function (m) { return m.st.c === 'live'; }) ? 'อ่านต้นทางสำเร็จครบทุกแหล่งหลัก ' : 'หน้านี้เปิดจากไฟล์สรุป ไม่ได้อ่านต้นทาง · ') + 'ไม่พบวันขาด วันซ้ำ หรือค่าผิดสังเกตในช่วงนี้' }));
+    var acts = []; if (list.length > max) acts.push(el('button', { type: 'button', class: 'btn-ghost xc-more', 'data-fk': 'cmore', 'aria-expanded': String(open), text: open ? 'ย่อรายการ' : 'ดูอีก ' + (list.length - max) + ' เรื่อง', onclick: function () { state.xMore = !open; xPaint(true); } }));
+    var det0 = document.querySelector('.xc-src'); if (det0 && det0.__user) state.xSrc = det0.open;
+    var det = el('details', { class: 'xc-src' }, [el('summary', { 'data-fk': 'csrc', text: 'สถานะรายแหล่ง' + (any ? ' และรายละเอียดข้อผิดพลาด' : '') }), el('ul', {}, Object.keys(X_SRC).map(function (k) { var s = xState(k), dt = srcDataTo(k);
+      return el('li', {}, [el('b', { text: X_SRC[k] }), xChip(s), el('span', { text: xReadTxt(s) + (dt && s.c !== 'load' ? ' · ข้อมูลล่าสุดถึง ' + dLabel(dt) : '') }), s.err ? el('span', { class: 'xc-err', text: 'สาเหตุ: ' + srcWhy(s.err) + ' · รหัส ' + s.err + (s.ref ? ' · อ้างอิง ' + s.ref : '') + (s.at ? ' · พยายามล่าสุด ' + xWhen(s.at) : '') }) : null]); })),
+      el('p', { class: 'src', text: 'ข้อมูลสนับสนุนด้านล่างเป็นไฟล์สรุป ' + stampTxt((DATA.extra || {}).generatedAt || DATA.stats.generatedAt || '') + ' ยกเว้นที่ระบุว่าอ่านสำเร็จ' })]);
+    det.open = state.xSrc == null ? !list.length && !loading && winW > 980 : state.xSrc; det.querySelector('summary').addEventListener('click', function () { det.__user = true; setTimeout(function () { state.xSrc = det.open; }, 0); });
+    if (any && AUTH.on && AUTH.user) { var rb = el('button', { type: 'button', class: 'btn-ghost', 'data-fk': 'cretry', text: 'ลองอ่านใหม่', onclick: function () { liveRetryNow(rb); } }); if (live.busy && live.busy.gen === authGen && live.busy.n > 0) rb.disabled = true; acts.push(rb); det.appendChild(liveReportBox()); }
+    if (acts.length) box.appendChild(el('div', { class: 'xc-act' }, acts)); box.appendChild(det); return box;
+  }
+
+  var winW = window.innerWidth; window.addEventListener('resize', function () { winW = window.innerWidth; });      /* อ่าน innerWidth ระหว่างวาดบังคับให้จัดหน้าใหม่ทั้งหน้าก่อนเวลา */
+  /* ---- กราฟแนวโน้ม (หนึ่งเรื่องต่อครั้ง) ---- */
+  function xChartData(m, R) {
+    var t = todayStr(), a = R.from, b = R.to, isG = m.src === 'gate', i, d, cols = [], cur = [], prev = [], g = mod('gate');
+    if (R.kind === 'today') { a = addDays(t, -13); b = t; }
+    var n = dayDiff(a, R.kind === 'month' ? a.slice(0, 7) + '-' + pad2(monthEnd(a.slice(0, 7))) : b);
+    if (n > 62) {      /* ช่วงยาว: รายเดือน · เดือนที่ยังไม่จบแยกให้เห็น เพราะเทียบกับเต็มเดือนไม่ได้ */
+      R.months.forEach(function (x) { var e = x + '-' + pad2(monthEnd(x)), v, c = { id: x, label: mLabel(x).split(' ')[0], full: mFull(x), part: e >= t };
+        if (isG) { var gr = MX.inDays(g.daily, x + '-01', e), S = MX.gateSum(gr, m.k), pn = Object.keys(MX.partDays(gr, g.gates, m.k)).length; v = S.avg; if (e < g.daily[0].date) c.pre = true; if (S.days) c.more = [{ name: 'รวม', value: num(S.total) + ' ' + m.unit }, { name: 'วันที่มีข้อมูล', value: S.days + ' วัน' }]; if (pn) c.note = pn + ' วันมีค่าไม่ครบทุกประตู'; } else v = x < m.first || !m.daily || x + '-01' > m.readDay ? null : m.daily(x + '-01', e);
+        cols.push(c); cur.push(v); });
+      return { mode: 'bar', cols: cols, cur: cur, miss: isG, avg: isG, unit: isG ? m.avgUnit : m.unit, cap: (isG ? 'เฉลี่ยต่อวันที่มีข้อมูล ของแต่ละเดือน' : 'จำนวนต่อเดือน') + ' · ' + dRange(R.from, R.to) };
+    }
+    if (isG || R.kind === 'today') {      /* รายวัน: วันขาดต้องเห็นว่าขาด */
+      var by = {}, gr2 = isG ? MX.inDays(g.daily, a, b) : [], nt = isG ? gateNotes(gr2, m.k) : {}; gr2.forEach(function (r) { by[r.date] = MX.gateVal(m.k, r); });      /* รอบ 15.4: ช่องหมวกว่างทั้งวัน = null (ไม่มีข้อมูล) ตรงกับการ์ด */
+      for (i = 0; i < n; i++) { d = addDays(a, i); cols.push({ id: d, label: String(+d.slice(8)), full: dLabel(d), wk: MX.isWeekend(d), fut: !(d in by) && d > (isG ? addDays(t, -1) : t), note: nt[d] }); cur.push(isG ? (by[d] == null ? null : by[d]) : !m.daily || d > m.readDay ? null : m.daily(d, d)); }
+      return { mode: 'bar', cols: cols, cur: cur, miss: true, unit: m.unit, cap: 'รายวัน · ' + (R.kind === 'today' ? '14 วันล่าสุด' : dRange(a, b)) };
+    }
+    if (!m.daily) return { none: m.load ? 'กำลังอ่านข้อมูล…' : m.na || 'ผลที่มีเป็นยอดรายเดือน จึงไม่มีกราฟรายวัน' };
+    /* สะสม: ส่วนที่ใช้เทียบ (ถึงวันที่ cut) แยกจากส่วนที่แสดงประกอบ เช่น วันนี้ที่ยังไม่จบ และวันที่เหลือของช่วงก่อน */
+    var B = m.cmp && m.cmp.state !== 'none' ? m.cmp.base : null, pe = addDays(R.from, -1), cut = B ? dayDiff(B.a, B.b) : 0, pcut = B ? dayDiff(B.pa, B.pb) : 0, cc = 0, pc = 0, cd = [], pdv = []; if (B) n = Math.max(n, dayDiff(B.pa, pe));
+    for (i = 0; i < n; i++) { d = addDays(a, i); var pd = B ? addDays(B.pa, i) : '', one = R.months.length === 1; cols.push({ id: d, pd: pd, label: one ? String(i + 1) : String(+d.slice(8)), full: 'วันที่ ' + (one ? i + 1 : (+d.slice(8)) + ' ' + TH_M[+d.slice(5, 7) - 1]) });
+      if (d <= minS(b, m.readDay)) { cd.push(m.daily(d, d)); cc += cd[i]; cur.push(cc); } else { cur.push(null); cd.push(null); }
+      if (B && pd <= pe) { pdv.push(m.daily(pd, pd)); pc += pdv[i]; prev.push(pc); } else { prev.push(null); pdv.push(null); } }
+    return { mode: 'line', cols: cols, cur: cur, prev: B ? prev : null, cd: cd, pdv: pdv, cut: B ? cut : n, pcut: pcut, unit: m.unit, cap: 'จำนวนสะสม', cl: m.span ? dShortR(m.span[0], m.span[1]) : dShortR(a, b), pl: B ? dShortR(B.pa, pe) : '', tail: B ? 'หลัง' + (R.months.length === 1 ? 'วันที่ ' + Math.max(cut, pcut) : ' ' + dShort(B.b)) + ' ไม่ใช้เทียบ' : '' };
+  }
+  /* บรรทัดกำกับกราฟ: ยอดหลักกับเลขที่ใช้เทียบเป็นคนละช่วง — เลขเดียวกับบนการ์ด */
+  function xScope(m) {
+    var c = m.cmp, S = c && MX.sides(c, m.avgUnit || m.unit), t = function (x) { return dShortR(x.a, x.b) + ' ' + x.t + ' ' + x.u; }, o = [];
+    if (m.v != null && !m.na && m.span) o.push(['ยอดหลัก', dShortR(m.span[0], m.span[1]) + ' ' + num(m.v) + ' ' + m.unit]);
+    if (S && !S.sum) o.push([S.avg ? 'ค่าเฉลี่ยที่ใช้เทียบ' : 'เลขที่ใช้เทียบ', t(S.rows[0]) + ' กับ ' + t(S.rows[1])]); else if (c && c.state === 'none' && c.code !== 'nodata' && c.code !== 'notyet') o.push(['ยังไม่สรุปแนวโน้ม', 'กราฟแสดงค่าตามที่บันทึก']);
+    return o.length ? el('p', { class: 'xt-r' }, o.map(function (x) { return el('span', {}, [el('b', { text: x[0] }), ' ' + x[1]]); })) : null;
+  }
+  /* รอบ 15.4 — กราฟเลือกวันได้: คลิก แตะหรือลากนิ้วแนวนอน ปุ่มลูกศร/Home/End/Page Up/Page Down และปุ่ม ‹ › · ค่าของวันที่เลือกอยู่เหนือกราฟ พร้อมช่วงที่ใช้เทียบและลิงก์ไปรายละเอียดของวันนั้น
+   * ยังไม่เลือก = วันสุดท้ายที่ใช้เทียบ (หรือวันสุดท้ายที่มีค่า) · เลือกแล้วจำใน state.xPick ข้อมูลรีเฟรชหรือเปลี่ยนเรื่องก็ยังอยู่วันเดิม */
+  function xPickIx(D) {
+    var n = D.cols.length, i; for (i = 0; i < n; i++) if (D.cols[i].id === state.xPick) return i;
+    if (D.prev && D.cut) return Math.min(D.cut, n) - 1; for (i = n - 1; i > 0; i--) if (D.cur[i] != null) return i; return 0;
+  }
+  function xIdTxt(id) { return id.length === 7 ? mFull(id) : dLabel(id); }
+  function xDayHref(m, id) {      /* หน้ารายละเอียดเฉพาะวันหรือเดือนที่เลือก · ยังมาไม่ถึง = ไม่มีลิงก์ */
+    var t = todayStr(), mo = id.length === 7, a = mo ? id + '-01' : id; return !m.href || a > t ? '' : xHref(m.href.slice(1).split('?')[0], { from: a, to: mo ? minS(id + '-' + pad2(monthEnd(id)), t) : id });
+  }
+  function xValTxt(D, v, c) { return v == null ? (D.mode === 'line' ? (c.id > todayStr() ? 'ยังไม่ถึงวันนี้' : 'ยังไม่มีข้อมูล') : c.fut ? 'ยังไม่ถึงกำหนดบันทึก' : c.pre ? 'ก่อนเริ่มเก็บข้อมูล' : 'ไม่มีข้อมูล') : (D.avg ? MX.avgTxt(v) : num(v)) + ' ' + D.unit; }
+  function xNotes(D, i) { var c = D.cols[i], v = D.cur[i]; return [c.wk ? 'เสาร์–อาทิตย์' : '', v === 0 && D.miss && !D.avg ? 'บันทึก 0' : '', c.note, c.part ? 'ยังไม่ครบเดือน' : ''].filter(Boolean); }
+  function xReadout(D, m, i) {      /* ยอดของวันที่เลือก + ช่วงที่ใช้เทียบ */
+    var c = D.cols[i], v = D.cur[i], one = function (cls, t, val, sub) { return el('span', { class: 'xr-v ' + cls }, [cls ? el('i', { 'aria-hidden': 'true' }) : null, t ? t + ' ' : '', el('b', { text: val }), sub ? ' ' + sub : '']); }, o = [el('strong', { class: 'xr-d', text: xIdTxt(c.id) })];
+    if (D.mode === 'line') {
+      o.push(one('k-c', v == null ? '' : 'สะสม', xValTxt(D, v, c), v == null ? '' : '(วันนั้น ' + num(D.cd[i]) + ')'));
+      if (D.prev) { var p = D.prev[i]; o.push(one('k-p', p == null ? 'ช่วงก่อน' : dShort(c.pd) + ' สะสม', p == null ? 'ไม่มีวันที่ตรงกัน' : num(p) + ' ' + D.unit, p == null ? '' : '(วันนั้น ' + num(D.pdv[i]) + ')')); if (i >= Math.min(D.cut, D.pcut)) o.push(el('span', { class: 'xr-n', text: 'ไม่ใช้เทียบ' })); }
+      return o;
+    }
+    o.push(one('k-b', '', xValTxt(D, v, c), xNotes(D, i).join(' · '))); (c.more || []).forEach(function (x) { o.push(one('', x.name, x.value)); });
+    if (m.src === 'gate' && c.id.length > 7 && m.avg && m.span) {      /* รายวันของประตู: ช่วงที่ใช้เทียบเป็นค่าเฉลี่ยต่อวันของทั้งช่วง ไม่ใช่วันเดียวกันของเดือนก่อน */
+      var S = m.cmp && m.cmp.state !== 'none' ? MX.sides(m.cmp, m.avgUnit) : null; o.push(one('', dShortR(m.span[0], m.span[1]), m.avg[0], m.avg[1])); if (S) o.push(one('', 'ช่วงก่อน ' + dShortR(S.rows[1].a, S.rows[1].b), 'เฉลี่ย ' + S.rows[1].t + ' ' + S.rows[1].u)); else if (m.cmp && m.cmp.code !== 'nodata' && m.cmp.code !== 'notyet') o.push(el('span', { class: 'xr-n', text: 'ยังไม่สรุปแนวโน้ม' }));
+    }
+    return o;
+  }
+  function xViewBtn(tbl) { return el('button', { type: 'button', class: 'btn-ghost xg-tg', 'data-fk': 'ctbl', text: tbl ? 'ดูเป็นกราฟ' : 'ดูเป็นตาราง', onclick: function () { state.xTbl = !tbl; state.xTblY = null; xh.tk = ''; xPaint(); } }); }
+  function xChart(D, m) {
+    var n = D.cols.length, mx = Math.max.apply(null, D.cur.concat(D.prev || []).map(function (v) { return v || 0; }).concat([1])), sc = niceTop(mx, true), name = m.title, sel = xPickIx(D), ui = null, mo = D.cols[0].id.length === 7, wd = mo ? 'เดือน' : 'วัน';
+    var lbl = function (i) { var c = D.cols[i], v = xValTxt(D, D.cur[i], c); return xIdTxt(c.id) + ': ' + (D.mode === 'line' ? 'สะสม ' + v + (D.cd[i] == null ? '' : ' วันนั้น ' + num(D.cd[i])) + (D.prev ? ' ช่วงก่อน ' + (D.prev[i] == null ? 'ไม่มีวันที่ตรงกัน' : xIdTxt(c.pd) + ' สะสม ' + xValTxt(D, D.prev[i], c)) + (i >= Math.min(D.cut, D.pcut) ? ' ไม่ใช้เทียบ' : '') : '') : name + ' ' + [v].concat((c.more || []).map(function (x) { return x.name + ' ' + x.value; }), xNotes(D, i)).join(' ')); };
+    var read = el('div', { class: 'xr-m' }), say = el('span', { class: 'sro', role: 'status' }), go = el('a', { class: 'btn sec xg-go', 'data-fk': 'cgo' }), step = function (d, t) { return el('button', { type: 'button', class: 'xr-b' + (d < 0 ? ' back' : ''), 'data-fk': d < 0 ? 'cprev' : 'cnext', 'aria-label': wd + t, title: wd + t, onclick: function () { pick(sel + d, 'btn'); } }, [ic('chev', 20)]); }, bk = step(-1, 'ก่อนหน้า'), nx = step(1, 'ถัดไป');
+    function show() { var id = D.cols[sel].id, h = xDayHref(m, id); read.textContent = ''; xReadout(D, m, sel).forEach(function (x, i) { if (i) read.appendChild(document.createTextNode(' ')); read.appendChild(x); }); bk.disabled = sel === 0; nx.disabled = sel === n - 1; go.hidden = !h; if (h) go.setAttribute('href', h); else go.removeAttribute('href'); go.textContent = 'เปิดรายละเอียด' + (mo ? 'เดือน ' + mLabel(id) : 'วันที่ ' + dShort(id)); }
+    function pick(i, how) { i = Math.max(0, Math.min(n - 1, i)); if (i !== sel) { sel = i; state.xPick = D.cols[i].id; if (ui) ui.mark(); show(); } if (how === 'key' && ui) ui.focus(); if (how === 'btn') { say.textContent = lbl(i); if (sel === 0) nx.focus({ preventScroll: true }); else if (sel === n - 1) bk.focus({ preventScroll: true }); } }
+    var wrap = el('div', { class: 'xg' }, [el('div', { class: 'xr', role: 'group', 'aria-label': 'ค่าของ' + wd + 'ที่เลือก' }, [bk, read, nx, say]), el('span', { class: 'sro', id: 'xgHint', text: 'ใช้ปุ่มลูกศรเลือก' + wd + ' กด Enter เพื่อเปิดรายละเอียดของ' + wd + 'นั้น' })]); show();
+    wrap.appendChild(responsive(function (box, W) {
+      var H = W < 480 ? 220 : 264, Lp = 44, Rp = 10, T = 16, Bt = 28, pw = W - Lp - Rp, ph = H - T - Bt, bw = pw / n, every = everyN(D.cols, bw), X = function (i) { return Lp + bw * i + bw / 2; }, Y = function (v) { return T + ph - ph * v / sc.top; };
+      var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'radiogroup', 'aria-label': name + ' ' + D.cap + ' เลือก' + wd, 'aria-describedby': 'xgHint' }), tail = D.prev && Math.max(D.cut, D.pcut) < n ? Math.max(D.cut, D.pcut) : 0;
+      if (tail) root.appendChild(svg('rect', { class: 'xg-tail', x: Lp + bw * tail, y: T, width: bw * (n - tail), height: ph }));
+      yAxis(root, W, Lp, Rp, T, ph, 0, sc.top, sc.step);
+      if (D.mode === 'bar') D.cols.forEach(function (c, i) { var v = D.cur[i], w = Math.max(3, Math.min(34, bw * 0.7)), x = X(i) - w / 2;
+        if (v == null) { if (D.miss && !c.fut && !c.pre) root.appendChild(svg('rect', { class: 'xg-miss', x: x, y: T + 6, width: w, height: ph - 6, rx: 3 })); return; }
+        root.appendChild(svg('rect', { class: 'xg-bar' + (c.wk || c.part ? ' wk' : ''), x: x, y: v ? Math.min(Y(v), T + ph - 2) : T + ph - 2, width: w, height: v ? Math.max(ph * v / sc.top, 2) : 2, rx: 2.5 }));
+        if (!v && D.miss) root.appendChild(svg('text', { class: 'vl', x: X(i), y: T + ph - 6, 'text-anchor': 'middle', text: '0' })); });
+      else { var line = function (vals, cls, k) { var seg = function (a, b, extra) { var p = []; for (var i = Math.max(0, a); i < Math.min(b, n); i++) if (vals[i] != null) p.push(X(i).toFixed(1) + ',' + Y(vals[i]).toFixed(1)); if (p.length > 1) root.appendChild(svg('polyline', { class: cls + extra, points: p.join(' ') })); }, last = vals.reduce(function (a, v, i) { return v != null && i < k ? i : a; }, -1);
+          seg(0, k, ''); seg(k - 1, n, ' rest'); if (last >= 0) root.appendChild(svg('circle', { class: cls + '-e', cx: X(last), cy: Y(vals[last]), r: 4.5 })); };
+        if (D.prev) line(D.prev, 'xg-p', D.pcut); line(D.cur, 'xg-c', D.cut);
+        if (D.prev && D.cut === D.pcut) { var ci = D.cut - 1, vc = D.cur[ci], vp = D.prev[ci], tag = function (v, up, cls) { root.appendChild(svg('text', { class: 'xg-v ' + cls, x: X(ci) + (ci > n * 0.12 ? -8 : 8), y: Y(v) + (up ? -9 : 17), 'text-anchor': ci > n * 0.12 ? 'end' : 'start', text: num(v) })); };      /* เลขที่ใช้เทียบของสองช่วง ณ วันสุดท้ายที่เทียบ */
+          root.appendChild(svg('line', { class: 'xg-cut', x1: X(ci), x2: X(ci), y1: T, y2: T + ph })); if (vc != null && vp != null) { tag(vc, vc >= vp, 'c'); if (vp !== vc) tag(vp, vp > vc, 'p'); } } }
+      var dots = svg('g', { class: 'xg-s', 'aria-hidden': 'true' }), nodes = D.cols.map(function (c, i) { var h = svg('g', { class: 'col pick', role: 'radio', 'aria-label': lbl(i), 'data-i': String(i) }); h.appendChild(svg('rect', { class: 'hit', x: Lp + bw * i, y: T, width: bw, height: ph + Bt, rx: 4 }));
+        if (i % every === 0) h.appendChild(svg('text', { class: 'ax', x: X(i), y: H - 8, 'text-anchor': 'middle', text: c.label })); root.appendChild(h); return h; });
+      root.appendChild(dots);
+      ui = { focus: function () { nodes[sel].focus({ preventScroll: true }); }, mark: function () {
+        nodes.forEach(function (h, i) { var on = i === sel; h.classList.toggle('sel', on); h.setAttribute('aria-checked', String(on)); h.setAttribute('tabindex', on ? '0' : '-1'); if (on) h.setAttribute('data-fk', 'col'); else h.removeAttribute('data-fk'); });
+        dots.textContent = ''; if (D.mode === 'line') [[D.prev, 'p'], [D.cur, 'c']].forEach(function (s) { var v = s[0] ? s[0][sel] : null; if (v != null) dots.appendChild(svg('circle', { class: s[1], cx: X(sel), cy: Y(v), r: 6 })); }); } }; ui.mark();
+      var at = function (e) { var g = e.target.closest ? e.target.closest('.col') : null; if (g && e.pointerType !== 'touch') return +g.getAttribute('data-i'); var r = root.getBoundingClientRect(), i = Math.floor(((e.clientX - r.left) * W / (r.width || W) - Lp) / bw); return i < 0 || i >= n ? -1 : i; }, x0 = null;
+      var tip = function (i, e) { var c = D.cols[i], h = nodes[i]; if (tipOwner && tipOwner !== h) tipOwner.classList.remove('on'); tipOwner = h; h.classList.add('on'); tipAt(tipNodes(xIdTxt(c.id) + (xNotes(D, i).length ? ' — ' + xNotes(D, i).join(' · ') : D.prev && i >= Math.min(D.cut, D.pcut) ? ' (ไม่ใช้เทียบ)' : ''), D.prev ? [{ name: 'ช่วงนี้', color: 'var(--brand)', value: xValTxt(D, D.cur[i], c) }, { name: 'ช่วงก่อน', color: 'var(--c5)', value: D.prev[i] == null ? 'ไม่มีวันที่ตรงกัน' : xValTxt(D, D.prev[i], c) }] : [{ name: name, color: 'var(--brand)', value: xValTxt(D, D.cur[i], c) }].concat(c.more || []), {}), e.clientX, e.clientY); };
+      root.addEventListener('pointerdown', function (e) { x0 = e.pointerType === 'mouse' ? null : e.clientX; });
+      root.addEventListener('pointermove', function (e) { var i = at(e); if (e.pointerType === 'mouse') { if (i < 0) tipHide(); else tip(i, e); } else if (x0 != null && Math.abs(e.clientX - x0) > 8 && i >= 0) pick(i); });      /* จอสัมผัส: ลากแนวนอน = เลื่อนวัน · ลากแนวตั้งยังเลื่อนหน้า (touch-action: pan-y) */
+      ['pointerup', 'pointercancel'].forEach(function (ev) { root.addEventListener(ev, function () { x0 = null; }); }); root.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') tipHide(); });
+      root.addEventListener('click', function (e) { var i = at(e); if (i >= 0) pick(i); });
+      root.addEventListener('keydown', function (e) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return; var d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, PageDown: 7, PageUp: -7, Home: -n, End: n }[e.key];
+        if (d) { e.preventDefault(); tipHide(); pick(sel + d, 'key'); } else if (e.key === ' ') e.preventDefault(); else if (e.key === 'Enter') { var h = xDayHref(m, D.cols[sel].id); if (h) { e.preventDefault(); dashLeave('col'); location.hash = h.slice(1); } } });
+      box.appendChild(root); }));
+    var hasMiss = D.miss && D.cur.some(function (v, i) { return v == null && !D.cols[i].fut && !D.cols[i].pre; });
+    var tl = D.prev && Math.max(D.cut, D.pcut) < n;
+    var leg = el('div', { class: 'xg-l' }, D.mode === 'line' ? [el('span', { class: 'k-c' }, [el('i'), D.cl]), D.prev ? el('span', { class: 'k-p' }, [el('i'), D.pl]) : el('span', { text: 'ไม่แสดงเส้นช่วงก่อน: ' + ((m.cmp || {}).why || 'ไม่มีข้อมูล') }), tl ? el('span', { class: 'k-t' }, [el('i'), D.tail]) : null] : [el('span', { class: 'k-b' }, [el('i'), D.unit]), D.cols.some(function (c) { return c.wk; }) ? el('span', { class: 'k-w' }, [el('i'), 'เสาร์–อาทิตย์']) : D.cols.some(function (c) { return c.part; }) ? el('span', { class: 'k-w' }, [el('i'), 'เดือนที่ยังไม่จบ']) : null, hasMiss ? el('span', { class: 'k-m' }, [el('i'), 'ไม่มีข้อมูล (ไม่ใช่ 0)']) : null]);
+    wrap.appendChild(el('div', { class: 'xg-f' }, [leg, el('div', { class: 'xg-act' }, [go, xViewBtn(false)])]));
+    return wrap;
+  }
+  function xTable(D, m) {      /* อ่านค่าโดยตรง: ข้อมูลชุดเดียวกับกราฟ · วันที่เป็นลิงก์ไปรายละเอียดของวันนั้น */
+    var L = D.mode === 'line', P = L && !!D.prev, mo = D.cols[0].id.length === 7, off = P ? Math.min(D.cut, D.pcut) : 0, sel = xPickIx(D), th = function (t, a) { return el('th', Object.assign({ scope: 'col', text: t }, a || {})); }, td = function (v, cls) { return el('td', { class: cls || 'num' }, [v == null ? '–' : typeof v === 'number' ? num(v) : v]); }, W1 = mo ? 'เดือน' : 'วันที่', tb = el('tbody'), nc = 0;
+    var H = P ? [el('tr', {}, [th(W1, { rowspan: '2' }), th('ช่วงนี้ ' + D.cl, { colspan: '2', class: 'num', scope: 'colgroup' }), th('ช่วงก่อน ' + D.pl, { colspan: '3', class: 'num', scope: 'colgroup' })]), el('tr', {}, ['วันนั้น', 'สะสม', 'วันที่', 'วันนั้น', 'สะสม'].map(function (t) { return th(t, { class: 'num' }); }))]
+      : [el('tr', {}, [th(W1)].concat((L ? ['วันนั้น', 'สะสม'] : mo && D.avg ? ['เฉลี่ยต่อวัน', 'รวม', 'วันที่มีข้อมูล'] : ['จำนวน (' + D.unit + ')']).map(function (t) { return th(t, { class: 'num' }); }), L ? [] : [th('หมายเหตุ')]))];
+    D.cols.forEach(function (c, i) {
+      var v = D.cur[i], h = xDayHref(m, c.id), t = mo ? mLabel(c.id) : dShort(c.id); if (L ? v == null && (!P || D.prev[i] == null) : c.fut) return; if (P && i === off) tb.appendChild(el('tr', { class: 'xb-cut' }, [el('td', { colspan: '6', text: D.tail || 'หลังจากนี้ไม่ใช้เทียบ' })]));
+      var r = el('tr', { class: (i === sel ? 'sel' : '') + (P && i >= off ? ' off' : '') }, [el('th', { scope: 'row' }, [h ? el('a', { href: h, 'data-fk': 'r:' + c.id, text: t }) : t])]);
+      if (L) { r.appendChild(td(D.cd[i])); r.appendChild(td(v)); if (P) { r.appendChild(td(D.prev[i] == null ? null : dShort(c.pd))); r.appendChild(td(D.pdv[i])); r.appendChild(td(D.prev[i])); } }
+      else { r.appendChild(td(v == null ? 'ไม่มีข้อมูล' : D.avg ? MX.avgTxt(v) : v)); if (mo && D.avg) [0, 1].forEach(function (k) { r.appendChild(td((c.more || [])[k] ? c.more[k].value : null)); }); r.appendChild(td(xNotes(D, i).concat(v == null ? [c.pre ? 'ก่อนเริ่มเก็บข้อมูล' : c.note ? '' : 'ไม่ใช่ 0'] : []).filter(Boolean).join(' · ') || '', 'nt')); }
+      tb.appendChild(r); nc++; });
+    var w = el('div', { class: 'tbl-wrap xb', tabindex: '0', role: 'region', 'aria-label': m.title + ' ' + D.cap + ' แบบตาราง', 'data-fk': 'ctab' }, [el('table', { class: 'tbl' + (P ? ' p' : '') }, [el('caption', { class: 'sro', text: m.title + ' ' + D.cap + ' (' + D.unit + ')' }), el('thead', {}, H), tb])]);
+    w.addEventListener('scroll', function () { state.xTblY = w.scrollTop; }, { passive: true }); w.__at = function () { if (state.xTblY != null) { w.scrollTop = state.xTblY; return; } var s = w.querySelector('tr.sel'); if (s) w.scrollTop = Math.max(0, s.offsetTop - w.clientHeight / 2); };
+    return el('div', { class: 'xg' }, [w, el('div', { class: 'xg-f' }, [el('p', { class: 'xb-n', text: nc + ' แถว · หน่วย ' + D.unit + (P ? ' · – คือไม่มีวันที่ตรงกันหรือยังไม่ถึงวันนั้น' : '') }), el('div', { class: 'xg-act' }, [xViewBtn(true)])])]);
+  }
+  function xChartBox(R, ms) {
+    var pick = ms.filter(function (m) { return m.k === state.xChart; })[0] || ms[0], box = el('section', { class: 'card xt', 'aria-label': 'แนวโน้ม' });
+    box.appendChild(el('div', { class: 'xt-h' }, [el('h2', { text: 'แนวโน้ม' }), el('div', { class: 'seg xt-seg', role: 'group', 'aria-label': 'เลือกเรื่องที่แสดงในกราฟ' }, ms.map(function (m) { return el('button', { type: 'button', 'data-c': m.k, 'data-fk': 'seg:' + m.k, 'aria-pressed': String(m.k === pick.k), text: { acc: 'อุบัติเหตุ', helmet: 'ไม่สวมหมวก', cars: 'รถเข้า', lost: 'ของหาย', cctv: 'CCTV' }[m.k], onclick: function () { state.xChart = m.k; state.xTblY = null; xh.tk = ''; xPaint(); } }); }))]));
+    if (pick.load) { box.appendChild(el('div', { class: 'xg-sk', role: 'status', 'aria-label': 'กำลังอ่านข้อมูลกราฟ' })); return box; }
+    var D = xChartData(pick, R), none = D.none || (!D.cur.some(function (v) { return v != null; }) ? 'ไม่มีตัวเลขของช่วงนี้ให้แสดง' : ''), sc = xScope(pick);
+    box.appendChild(el('p', { class: 'xt-c', text: pick.title + ' · ' + (D.cap || dRange(R.from, R.to)) })); if (sc) box.appendChild(sc);
+    box.appendChild(none ? el('div', { class: 'empty', text: none }) : state.xTbl ? xTable(D, pick) : xChart(D, pick)); return box;
+  }
+
+  /* ---- วาดเฉพาะส่วนที่เปลี่ยน: คำตอบของแต่ละแหล่งมาไม่พร้อมกัน จึงไม่วาดทั้งหน้าใหม่ ---- */
+  var xh = null;
+  /* บรรทัดใต้หัวข้อ: กติกาเดียวของทุกการ์ด · ช่วงของยอดหลักและช่วงที่ใช้เทียบจริงอยู่บนการ์ดของแต่ละเรื่อง */
+  function xBaseTxt(R) { return 'ยอดตามข้อมูลที่บันทึก · ' + (R.kind === 'today' ? 'วันนี้ยังไม่จบ จึงแสดงเมื่อวานและ 7 วันก่อนไว้อ้างอิง' : 'เทียบกับ' + (R.n === 12 ? 'ปีก่อน' : R.kind === 'custom' ? 'ช่วงก่อนหน้า' : R.kind === 'last' ? 'เดือนก่อนหน้า' : 'เดือนก่อน') + 'ด้วยจำนวนวันเท่ากัน' + (R.full ? '' : ' เฉพาะวันที่จบแล้ว')); }
+  /* รอบ 15.4: วาดใหม่แล้วจุดที่กำลังใช้อยู่ไม่หลุด (keepFocus) ส่วนขยาย วันที่เลือก ตาราง และตำแหน่งเลื่อนในตารางคงเดิม · กราฟไม่วาดใหม่ถ้าเปลี่ยนแค่เวลาอ่าน */
+  /* รีเฟรชแล้วส่วนที่กำลังอ่านอยู่ที่เดิมในจอ แม้คำเตือนด้านบนยาวขึ้นหรือสั้นลง (Safari ไม่ชดเชยให้เอง) · อิงการ์ดหรือส่วนที่มี focus ในจอก่อน ไม่มีจึงใช้ส่วนที่เห็นมากที่สุด · อยู่บนสุดของหน้า = ไม่ชดเชย */
+  function keepPlace(draw) {
+    if (!(pageY > 0 && window.pageYOffset > 0)) { draw(); return; }
+    var v = $('view'), h = window.innerHeight, f = document.activeElement, A = null, best = 0, see = function (n) { var r = n.getBoundingClientRect(); return Math.min(r.bottom, h) - Math.max(r.top, 0); };
+    [].forEach.call(v.children, function (c) { (c === xh.k || c.classList.contains('x-row') ? [].slice.call(c.children) : [c]).forEach(function (n) { var s = see(n); if (s > 0 && n.contains(f) && see(f) > 0) s += 1e5; if (s > best) { best = s; A = n; } }); });
+    var q = !A || A.parentNode !== xh.k ? '' : A.id ? '#' + A.id : '.xk[data-k="' + A.getAttribute('data-k') + '"]', y = A ? A.getBoundingClientRect().top : 0;
+    draw(); if (q) A = v.querySelector(q); if (!A || !A.isConnected) return;
+    var d = A.getBoundingClientRect().top - y; if (Math.abs(d) >= 1) jumpY(window.pageYOffset + d);
+  }
+  function xPaint(force) { if (!xh || !xh.k.isConnected) return; if (force) xDraw(true); else keepPlace(function () { xDraw(false); }); }
+  function xDraw(force) {
+    var R = xh.R, ms = xAll(R), key = function (o) { return blkKey(o); };
+    keepFocus(xh.k, function () { ms.forEach(function (m, i) {
+      var kk = key(m), old = xh.k.querySelector('.xk[data-k="' + m.k + '"]'), om = $('xkm-' + m.k); if (old && old.__key === kk) return; var n = xCard(m, i), nm = xMore(m); n.__key = kk;
+      if (old) { xh.k.replaceChild(n, old); if (om) xh.k.replaceChild(nm, om); } else { xh.k.appendChild(n); xh.k.appendChild(nm); } }); });
+    var ck = key([xChecks(R, ms), Object.keys(X_SRC).map(xState), !!state.xMore, !!(live.busy && live.busy.n)]); if (force || xh.ck !== ck) { xh.ck = ck; keepFocus(xh.c, function () { xh.c.textContent = ''; xh.c.appendChild(xCheckBox(R, ms)); }); }
+    var pick = ms.filter(function (m) { return m.k === state.xChart; })[0] || ms[0], tk = key([Object.assign({}, pick, { st: pick.st.c }), pick.load ? 0 : xChartData(pick, R)]);
+    if (force || xh.tk !== tk) { xh.tk = tk; keepFocus(xh.t, function () { var y = state.xTblY; disposeIn(xh.t); xh.t.textContent = ''; xh.t.appendChild(xChartBox(R, ms)); state.xTblY = y; [].forEach.call(xh.t.querySelectorAll('.chart-box, .xb'), function (n) { if (n.__run) n.__run(); if (n.__at) n.__at(); }); }); }
+    if (!ms.some(function (m) { return m.load; })) xAfter.splice(0).forEach(function (f) { f(); });
+  }
+  /* ส่วนรอง: เริ่มเมื่อ (1) ข้อมูลหลักแสดงแล้ว และ (2) เลื่อนใกล้ถึง · ก่อนพิมพ์สร้างให้ครบ */
+  var xAfter = [];
+  function xLazy(label, ph, build) {
+    var h = el('section', { class: 'sec x-lazy', 'aria-label': label, style: 'min-height:' + ph + 'px' }), gen = authGen, done = false;
+    h.__build = function () { if (done || gen !== authGen) return; done = true; h.classList.remove('x-lazy'); h.style.minHeight = ''; build(h); };
+    whenNear(h, function () { if (!AUTH.on || !AUTH.user || !xAll(xh.R).some(function (m) { return m.load; })) h.__build(); else xAfter.push(h.__build); }, 160); return h;
+  }
+  window.addEventListener('beforeprint', function () { [].forEach.call(document.querySelectorAll('.x-lazy'), function (n) { if (n.__build) n.__build(); }); });
+  /* เหตุการณ์วันนี้: เห็นจำนวนจากผลรวมก่อน · รายการ (มีข้อมูลผู้บาดเจ็บ) โหลดเมื่อผู้ใช้เปิดเอง หรือเมื่อเลือกช่วง “วันนี้” */
+  function xTodaySec(auto) {
+    var t = todayStr(), d = extra('incidentsDaily'), s = el('section', { class: 'sec', 'aria-label': 'เหตุการณ์วันนี้' }), ok = d && String(d.checkedAt || '').slice(0, 10) === t && xState('incidents').c !== 'fail', rows = ok ? d.rows.filter(function (r) { return r.date === t; }) : [];
+    if (auto || state.xToday === t) { s.appendChild(todayIncidentsSection()); return s; }
+    s.appendChild(el('div', { class: 'card xd' }, [el('div', {}, [el('h2', { text: 'เหตุการณ์วันนี้' }), el('p', { text: !ok ? 'ยังยืนยันรายการของวันนี้ไม่ได้' : rows.length ? rows.map(function (r) { return r.type + ' ' + num(r.count); }).join(' · ') + ' (ณ ' + d.checkedAt.slice(11, 16) + ' น.)' : 'ยังไม่มีรายการที่บันทึก ณ ' + d.checkedAt.slice(11, 16) + ' น.' })]),
+      el('button', { type: 'button', class: 'btn sec', text: 'เปิดรายละเอียด', onclick: function () { state.xToday = t; s.textContent = ''; s.appendChild(todayIncidentsSection()); } })])); return s;
+  }
+  /* ส่วน “แนวโน้มรายเดือน” ที่สร้างแล้ว: สร้างใหม่เมื่อข้อมูลของแหล่งเปลี่ยน (คงตำแหน่งเลื่อนเพราะความสูงเท่าเดิม) · การ์ดหมวดอื่นอัปเดตผ่าน liveBlock */
+  function xRedo(scope) {
+    liveStampsUpdate(); var h = document.querySelector('#view section[aria-label="แนวโน้มรายเดือน"]'); if (!h || h.classList.contains('x-lazy')) return; if (uiBusy()) { live.pending = true; return; }
+    var hh = h.offsetHeight; disposeIn(h); h.style.minHeight = hh + 'px'; h.textContent = ''; trendsInto(h); h.style.minHeight = '';
+  }
+  function otherCards() { var Q = periodOf(); return [nowAnywheel(Q), nowTram(Q), nowAssets(Q), nowGuard(Q)].filter(Boolean); }
+  PAGES.dashboard = function (v) {
+    scopeRange('dash', yearRange());
+    if (state.xHash !== location.hash) { state.xHash = location.hash; dashSync(hashQuery()); } else dashSync();
+    var Q = periodOf(), R = xRange(Q);
+    var seg = el('div', { class: 'seg period', role: 'group', 'aria-label': 'ช่วงข้อมูล' }, [['today', 'วันนี้'], ['month', 'เดือนนี้'], ['last', 'เดือนก่อน'], ['year', 'ปีนี้'], ['custom', 'กำหนดช่วง']].map(function (x) {
+      return el('button', { type: 'button', 'data-p': x[0], 'aria-pressed': String(state.period === x[0]), text: x[1], onclick: function () { state.period = x[0]; try { history.replaceState(history.state, '', dashHash()); state.xHash = location.hash; } catch (e) {} route(true); var b = document.querySelector('.seg.period [data-p="' + x[0] + '"]'); if (b) b.focus({ preventScroll: true }); } }); }));
+    v.appendChild(el('div', { class: 'dash-head' }, [el('div', {}, [el('h1', { text: 'ภาพรวมงานจราจรและความปลอดภัย' }),
+      el('p', { class: 'dash-meta' }, [el('strong', { class: 'upd', text: (R.kind === 'custom' ? '' : R.label + ' ') + dRange(R.from, R.to) }), el('span', { text: xBaseTxt(R) })])]), el('div', { class: 'dash-ctl' }, [seg, state.period === 'custom' ? rangeCtrl() : null])]));
+    xAfter.length = 0; xh = { R: R, mk: MONTHS.join(), k: el('div', { class: 'xks', role: 'group', 'aria-label': 'ตัวเลขหลัก ' + R.label }), c: el('div', { class: 'x-c' }), t: el('div', { class: 'x-t' }) };
+    v.appendChild(xh.k); var left = el('div', { class: 'x-l' }, [xh.t]), row = el('div', { class: 'x-row' }, [left, xh.c]), today = AUTH.on && AUTH.user ? xLazy('เหตุการณ์วันนี้', R.kind === 'today' ? 320 : 92, function (h) { h.appendChild(xTodaySec(R.kind === 'today')); }) : null;
+    if (today && R.kind === 'today') v.appendChild(today); else if (today) left.appendChild(today); v.appendChild(row);
+    xPaint(true);
+    v.appendChild(xLazy('ข้อมูลสนับสนุนการดำเนินงาน', 300, function (h) { liveMore(); var cards = otherCards(); h.appendChild(el('div', { class: 'sec-h' }, [el('h2', { text: 'ข้อมูลสนับสนุนการดำเนินงาน' })])); h.appendChild(liveBlock(el('div', { class: 'nows' }, cards.map(nowCard)), otherCards, cards)); }));
+    v.appendChild(xLazy('แนวโน้มรายเดือน', 1200, function (h) { liveMore(); trendsInto(h); }));
   };
   PAGES['report-monthly'] = function (v) { var cm = todayStr().slice(0, 7), d = MONTHS.indexOf(cm) >= 0 ? cm : MONTHS[MONTHS.length - 1]; scopeRange('report', { from: d, to: d }); renderReport(v, true); };
 
@@ -1888,9 +2538,12 @@
   function apiGet(key) {
     var base = HCFG.dataApiUrl;
     if (!base) return Promise.reject({ code: 'noapi' });
-    return fetch(base + (base.indexOf('?') < 0 ? '?' : '&') + 'dataset=' + encodeURIComponent(key), { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } }).then(function (r) {
-      return r.json().catch(function () { return null; }).then(function (j) {
-        if (r.status === 401) { if (AUTH.on) authLost(); throw { code: 'auth', status: 401 }; }
+    var gen = authGen;
+    return timed(LIMIT.data, function (sig) { return fetch(base + (base.indexOf('?') < 0 ? '?' : '&') + 'dataset=' + encodeURIComponent(key), { credentials: 'include', cache: 'no-store', signal: sig, headers: { Accept: 'application/json' } }).then(function (r) { return r.text().then(function (t) { return { r: r, t: t }; }); }); })
+      .catch(function (e) { throw { code: e && e.code === 'timeout' ? 'timeout' : 'network' }; }).then(function (a) {
+        var r = a.r, j; try { j = JSON.parse(a.t); } catch (e) { j = null; }
+        if (AUTH.on && sessLost(r.status, j && j.code, gen)) throw { code: 'auth', status: r.status };
+        if (r.status === 401) throw { code: AUTH.on ? 'http' : 'auth', status: 401 };
         if (r.status === 403) throw { code: j && j.code === 'forbidden' ? 'forbidden' : j && DS_ERR[j.code] ? j.code : 'auth', status: 403 };
         if (!r.ok) throw { code: j && DS_ERR[j.code] ? j.code : 'http', status: r.status };
         if (!j || j.ok !== true || !Array.isArray(j.rows)) throw { code: 'schema' };
@@ -1898,15 +2551,14 @@
         if (typeof j.asOf === 'string') j.rows.asOf = j.asOf;        /* รอบ 14·P1: เวลาที่บริการอ่านแหล่งจริง (ไม่ใช่เวลาที่เบราว์เซอร์ได้รับ) */
         return j.rows;
       });
-    }, function () { throw { code: 'network' }; });
   }
   function dsMode(key) { return (HCFG.dataAccess || {})[key] || DS[key].mode; }
   function loadDS(key, force) {
     if (force || (dsCache[key] && dsCache[key].t0 && Date.now() - dsCache[key].t0 > DS_TTL)) delete dsCache[key];        /* รอบ 12: รายการมีอายุ 5 นาที (เท่ารอบอัปเดตสถิติสด) — ไม่ค้างทั้ง session */
     else if (dsCache[key] && dsMode(key) === 'api' && AUTH.on && AUTH.user && !authChk) {      /* รอบ 13: ใช้รายการที่อยู่ในหน่วยความจำ → ตรวจ session ฝั่งบริการเบื้องหลังทุกครั้ง (คำขอเดียวพร้อมกัน) หมดอายุ/ถูกถอน → กลับหน้า Login */
-      var g0 = authGen; authChk = apiCall('/me').then(function (x) { authChk = null; if (g0 === authGen && x.s === 401) authLost(); });
+      sessCheck();
     }
-    if (!dsCache[key]) { var m = dsMode(key); dsCache[key] = (m === 'off' ? Promise.reject({ code: 'off' }) : m === 'api' ? apiGet(key) : gviz(DS[key])).then(function (rows) { if (dsCache[key] === p0) p0.n = rows.length; var sa = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(rows.asOf || '') ? new Date(rows.asOf.replace(' ', 'T') + ':00+07:00') : null; return { rows: rows, at: sa && !isNaN(sa) ? sa : new Date(), srcAt: !!sa }; }); var p0 = dsCache[key]; dsCache[key].catch(function () { delete dsCache[key]; }); dsCache[key].t0 = Date.now(); }
+    if (!dsCache[key]) { var m = dsMode(key); dsCache[key] = (m === 'off' ? Promise.reject({ code: 'off' }) : m === 'api' ? apiGet(key) : gviz(DS[key])).then(function (rows) { if (dsCache[key] === p0) p0.n = rows.length; var sa = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(rows.asOf || '') ? new Date(rows.asOf.replace(' ', 'T') + ':00+07:00') : null; return { rows: rows, at: sa && !isNaN(sa) ? sa : new Date(), srcAt: !!sa }; }); var p0 = dsCache[key]; dsCache[key].catch(function () { if (dsCache[key] === p0) delete dsCache[key]; }); dsCache[key].t0 = Date.now(); }
     return dsCache[key];
   }
   var DS_ERR = {
@@ -1918,7 +2570,7 @@
     schema: ['โครงสร้างข้อมูลที่ได้รับไม่ตรงกับที่หน้านี้รองรับ', 'จำนวนคอลัมน์หรือรูปแบบคำตอบเปลี่ยนไปจากที่ตรวจไว้ — แจ้งผู้ดูแลระบบ'],
     forbidden: ['ไม่มีสิทธิ์เข้าถึงข้อมูลส่วนนี้', 'บัญชีที่เข้าสู่ระบบไม่มีสิทธิ์สำหรับรายการนี้'],
     'source-private': ['บริการข้อมูลอ่านแหล่งต้นทางไม่ได้', 'Sheet ต้นทางไม่ได้เปิดให้บริการอ่าน — ผู้ดูแลต้องเชื่อม Apps Script ของบริการข้อมูล (ดูข้อมูลระบบเพิ่มเติม) · การเข้าสู่ระบบของคุณยังใช้ได้'],
-    'source-schema': ['หัวคอลัมน์ของแหล่งต้นทางเปลี่ยนไป', 'บริการข้อมูลไม่พบคอลัมน์ที่ต้องใช้ — แจ้งผู้ดูแลระบบ'], 'source-unreachable': ['บริการข้อมูลติดต่อแหล่งต้นทางไม่ได้', 'ลองใหม่อีกครั้งในอีกสักครู่'],
+    'source-schema': ['หัวคอลัมน์ของแหล่งต้นทางเปลี่ยนไป', 'บริการข้อมูลไม่พบคอลัมน์ที่ต้องใช้ — แจ้งผู้ดูแลระบบ'], 'source-empty': ['แท็บรายปีของต้นทางว่าง', 'ตรวจสูตรของแท็บรายปีในชีท'], 'source-unreachable': ['บริการข้อมูลติดต่อแหล่งต้นทางไม่ได้', 'ลองใหม่อีกครั้งในอีกสักครู่'],
     'source-error': ['แหล่งต้นทางตอบกลับผิดพลาด', 'ลองใหม่อีกครั้ง ถ้ายังไม่ได้ให้แจ้งผู้ดูแลระบบ'], 'source-not-configured': ['ยังไม่ได้ตั้งค่าแหล่งข้อมูลของส่วนนี้ในบริการ', 'แจ้งผู้ดูแลระบบ'],
     'bad-network-config': ['ระบบตั้งค่าเครือข่ายไม่ถูกต้อง', 'แจ้งผู้ดูแลระบบ'], 'network-denied': ['เข้าใช้งานไม่ได้จากเครือข่ายนี้', ''],
     http: ['บริการข้อมูลตอบกลับผิดพลาด', 'ลองใหม่อีกครั้ง ถ้ายังไม่ได้ให้แจ้งผู้ดูแลระบบ'], off: ['ผู้ดูแลปิดการแสดงข้อมูลส่วนนี้ไว้', '']
@@ -1957,7 +2609,7 @@
   function imgWhy(src, cb) {
     var mine = false; try { mine = !!HCFG.imgApiUrl && new URL(src, location.href).pathname === new URL(HCFG.imgApiUrl, location.href).pathname; } catch (e) { mine = false; }
     if (!mine) { cb('โหลดภาพไม่ได้'); return; }
-    fetch(src, { credentials: 'include' }).then(function (r) { if (r.ok) return cb('โหลดภาพไม่สำเร็จชั่วคราว'); return r.json().then(function (j) { cb(IMG_WHY[j.code] || ('โหลดภาพไม่ได้ (' + (j.code || 'HTTP ' + r.status) + ')')); }, function () { cb('โหลดภาพไม่ได้ (HTTP ' + r.status + ')'); }); }, function () { cb('เชื่อมต่อไม่ได้'); });
+    timed(LIMIT.data, function (sig) { return fetch(src, { credentials: 'include', signal: sig }); }).then(function (r) { if (r.ok) return cb('โหลดภาพไม่สำเร็จชั่วคราว'); return r.json().then(function (j) { cb(IMG_WHY[j.code] || ('โหลดภาพไม่ได้ (' + (j.code || 'HTTP ' + r.status) + ')')); }, function () { cb('โหลดภาพไม่ได้ (HTTP ' + r.status + ')'); }); }, function () { cb('เชื่อมต่อไม่ได้'); });
   }
   function imgFailed(box, src, retry) {
     box.classList.add('noimg'); box.textContent = ''; var t = el('span', { class: 'img-why', text: 'กำลังตรวจสาเหตุ…' }); box.appendChild(t);
@@ -2154,7 +2806,8 @@
     var s = incSum(incRows(function (r) { return r.date === day; })), g = gate ? gate.daily.filter(function (r) { return r.date === day; })[0] : null, l = lfd ? lfd.rows.filter(function (r) { return r.date === day; })[0] : null;
     v.appendChild(section('เหตุการณ์และอุบัติเหตุ — ' + dLabel(day), { more: 'traffic' }, [kpiGrid([{ icon: 'alert', label: 'เหตุการณ์ทั้งหมด', value: num(s.n), unit: 'เหตุการณ์', color: C.c1 }, { icon: 'car', label: 'อุบัติเหตุจากยานพาหนะ', value: num(s.v), unit: 'เหตุ', color: C.c3 },
       { icon: 'alert', label: 'อุบัติเหตุทั่วไป', value: num(s.g), unit: 'เหตุ', color: C.c2 }, { icon: 'heart', label: 'รับส่งผู้ป่วย', value: num(s.p), unit: 'ครั้ง', color: C.c4 }, { icon: 'users', label: 'ผู้บาดเจ็บ/ผู้ป่วย', value: num(s.inj), unit: 'คน', color: C.fine }])]));
-    v.appendChild(section('รถเข้าและหมวกนิรภัย', { more: 'gate' }, [kpiGrid(g ? [{ icon: 'car', label: 'รถยนต์เข้า', value: num(g.cars), unit: 'คัน', color: C.c3 }, { icon: 'car', label: 'รถจักรยานยนต์เข้า', value: num(g.motorcycles), unit: 'คัน', color: C.c1 }, { icon: 'helmet', label: 'ผู้ไม่สวมหมวกนิรภัย', value: num(g.noHelmet), unit: 'ราย', color: C.c2 }]
+    v.appendChild(section('รถเข้าและหมวกนิรภัย', { more: 'gate' }, [kpiGrid(g ? [['car', 'รถยนต์เข้า', 'c', 'คัน', C.c3, 'cars'], ['car', 'รถจักรยานยนต์เข้า', 'm', 'คัน', C.c1, 'cars'], ['helmet', 'ผู้ไม่สวมหมวกนิรภัย', 'h', 'ราย', C.c2, 'helmet']].map(function (k) { var x = MX.gateVal(k[2], g), nt = x == null ? '' : MX.partDays([g], gate.gates, k[2], MX.inDays(gate.daily, day.slice(0, 7) + '-01', day.slice(0, 7) + '-31'))[day];
+        return Object.assign({ icon: k[0], label: k[1], color: k[4] }, x == null ? { na: 'ไม่มีข้อมูล', sub: 'ช่องนี้ว่างในต้นทางของวันนี้ (ไม่ใช่ 0)' } : { value: num(x), unit: k[3], sub: nt || null }); })
       : [{ icon: 'car', label: 'รถเข้ามหาวิทยาลัย', na: 'ไม่มีข้อมูลของวันนี้', sub: gate ? 'ต้นทางมีข้อมูลถึง ' + dLabel(gate.daily[gate.daily.length - 1].date) : '', color: C.c5 }])]));
     v.appendChild(section('Lost & Found', { more: 'lostfound' }, [kpiGrid(lfd && day >= lfd.from && day <= (coverOf(lfd).ok ? coverOf(lfd).day : lfd.lastEntry) ? [{ icon: 'search', label: 'แจ้งของหาย', value: num(l ? l.lost : 0), unit: 'รายการ', color: C.c4 }, { icon: 'box', label: 'เก็บของได้', value: num(l ? l.found : 0), unit: 'รายการ', color: C.c1 }, { icon: 'file', label: 'แบบฟอร์มรับของคืน', value: num(l ? l.returnForms : 0), unit: 'ฉบับ', color: C.c3 }]
       : [{ icon: 'search', label: 'Lost & Found', na: 'ข้อมูลรายวันยังไม่รองรับช่วงนี้', sub: lfd ? 'มีข้อมูลรายวันตั้งแต่ ' + dLabel(lfd.from) : '', color: C.c5 }])]));
@@ -2241,14 +2894,14 @@
   Object.keys(FORM_DEFS).forEach(function (id) { PAGES[id] = formPage(id); PAGE_TITLE[id] = FORM_DEFS[id].title; if (id !== 'forms-radio') PAGE_GROUP[id] = PAGE_GROUP.forms; });
   function formLink(id, params, label) { return el('a', { class: 'btn sec', href: '#' + id + '?' + Object.keys(params).filter(function (k) { return params[k] !== '' && params[k] != null; }).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&'), text: label, onclick: function () { var d = document.querySelector('.dlg-ov'); if (d) d.remove(); } }); }
 
-  /* ---------- ผู้ช่วย AI (ปุ่มมุมล่างขวา) ----------
+  /* ---------- ผู้ช่วย AI (ปุ่มมุมขวาล่าง · ย้ายไปที่ว่างในแถบบนเมื่อจะบังเนื้อหา) ----------
    * ส่งคำถาม + ช่วงเวลาที่กำลังดู ไปยังบริการ (config.js → aiApiUrl) ที่ตรวจตัวตน จำกัดจำนวนคำถาม และคำนวณตัวเลขจากไฟล์สถิติรวมฝั่งบริการ
    * หน้าเว็บไม่มี key/token และไม่ส่งรายชื่อ รูป หรือรายละเอียดรายบุคคล · ยังไม่ได้ตั้งค่า = แจ้งว่ายังเชื่อมต่อไม่ได้ (ไม่มีคำตอบจำลอง) */
   var chat = { hist: [], busy: false, last: '' };
   /* ปุ่มผู้ช่วย AI: 3 แบบ (จำแยกตามเบราว์เซอร์ เป็นค่าการแสดงผลเท่านั้น ไม่ใช่สิทธิ์) — robot = รูปหุ่นยนต์ + “ถาม AI” · text = ปุ่มข้อความ “ถาม AI” · hidden = ซ่อนปุ่มลอย (เปิดกลับได้ที่หน้าตั้งค่า/หน้าผู้ช่วย AI) */
   var ROBOT_SRC = window.__HUB_ROBOT__ || 'assets/images/ai-assistant.png';
   function fabMode() { var m = store('hub.aiFab'); return m === 'text' || m === 'hidden' ? m : 'robot'; }
-  function setFabMode(m) { store('hub.aiFab', m); var f = $('chatFab'); if (f) { f.className = 'chat-fab mode-' + m; f.hidden = m === 'hidden'; } }
+  function setFabMode(m) { store('hub.aiFab', m); var f = $('chatFab'); if (f) { ['robot', 'text', 'hidden'].forEach(function (x) { f.classList.toggle('mode-' + x, x === m); f.parentNode.classList.toggle('mode-' + x, x === m); }); f.hidden = m === 'hidden'; window.dispatchEvent(new Event('resize')); } }
   function fabModeCtl() {
     return el('div', { class: 'seg', role: 'group', 'aria-label': 'รูปแบบปุ่มผู้ช่วย AI' }, [['robot', 'หุ่นยนต์ + “ถาม AI”'], ['text', 'ปุ่มข้อความ “ถาม AI”'], ['hidden', 'ซ่อนปุ่ม']].map(function (o) {
       return el('button', { type: 'button', 'aria-pressed': String(fabMode() === o[0]), text: o[1], onclick: function () { setFabMode(o[0]); route(true); } }); }));
@@ -2261,49 +2914,81 @@
   var CHAT_ERR = { 'rate-limited': 'ถามถี่เกินกำหนด (จำกัดต่อนาที/ต่อวันเพื่อไม่ให้เกินโควตาฟรี) — รอสักครู่แล้วลองใหม่', 'llm-quota': 'โควตาบริการ AI แบบไม่มีค่าใช้จ่ายของวันนี้หมดแล้ว — ลองใหม่พรุ่งนี้ หรือดูตัวเลขจากหน้ารายงานได้ตามปกติ',
     'llm-timeout': 'บริการ AI ใช้เวลานานเกินไป — ลองถามใหม่ให้สั้นลง', 'llm-unreachable': 'เชื่อมต่อบริการ AI ไม่ได้ชั่วคราว — ลองใหม่อีกครั้ง', 'llm-schema': 'บริการ AI ตอบกลับไม่สมบูรณ์ — ลองใหม่อีกครั้ง',
     'llm-not-configured': 'บริการผู้ช่วย AI ยังตั้งค่าไม่ครบ จึงยังตอบไม่ได้', 'stats-unavailable': 'อ่านสถิติรวมไม่สำเร็จ จึงยังตอบไม่ได้ — ลองใหม่อีกครั้ง', 'bad-origin': 'คำขอไม่ได้มาจากหน้าเว็บนี้' };
+  /* รอบ 15.2 — ตำแหน่งปุ่มถาม AI: มุมขวาล่างเป็นหลัก · ถ้าจะบังเนื้อหา ย้ายไปช่องที่กันไว้ในแถบบน (ความกว้างช่องคงที่ หัวเว็บจึงไม่ขยับ)
+   *   · ตรวจทั้งแนวที่ปุ่มจะผ่านเมื่อเลื่อนหน้านั้นจนสุด ไม่ใช่เฉพาะจุดที่เห็นอยู่ → ตำแหน่งคงที่ตลอดการเลื่อน ไม่สลับไปมา
+   *   · จะบัง = ย้ายทันทีก่อนวาดจอ · กลับมุมขวาล่าง = รอให้หน้านิ่ง และต้องว่างเผื่อขอบมากกว่าเดิม (กันสลับถี่)
+   *   · ปุ่มอยู่ในแถบบนของ DOM ตลอด (มุมขวาล่างใช้ position: fixed) → ลำดับแป้นพิมพ์และโฟกัสไม่เปลี่ยน */
+  function fabPlacer(fab) {
+    var view = $('view'), timer = 0, size = null, sizeKey = '', typing = false, CTRL = 'img,svg,canvas,video,iframe,table,input,select,textarea,button,a,summary,.card,.empty';
+    function atCorner(on) { fab.classList.toggle('in-bar', !on); fab.setAttribute('data-pos', on ? 'corner' : 'bar'); fab.classList.add('placed'); }
+    function measure() {      /* ขนาดปุ่มตอนอยู่มุม (ขึ้นกับรูปแบบปุ่มและขนาดตัวอักษรของเบราว์เซอร์) */
+      var k = fabMode() + '|' + getComputedStyle(document.documentElement).fontSize + '|' + window.innerWidth; if (k === sizeKey && size) return size; var bar = fab.classList.contains('in-bar');
+      fab.classList.remove('in-bar'); var r = fab.getBoundingClientRect(); size = { w: Math.max(r.width, 56), h: Math.max(r.height, 56), right: Math.max(8, document.documentElement.clientWidth - r.right), bottom: Math.max(8, window.innerHeight - r.bottom) }; if (r.width) sizeKey = k; fab.classList.toggle('in-bar', bar); return size;
+    }
+    function free(pad) {
+      var de = document.documentElement, S = measure(), y = window.pageYOffset || 0, vw = de.clientWidth, vh = window.innerHeight, x1 = vw - S.right - S.w - pad, x2 = vw - S.right + pad, y1 = vh - S.bottom - S.h - pad, y2 = Math.max(de.scrollHeight, vh) - S.bottom + pad;
+      var hit = function (r) { return r.width > 0 && r.height > 0 && r.right > x1 && r.left < x2 && r.bottom + y > y1 && r.top + y < y2; };
+      var walk = function (n) {
+        for (var c = n.firstChild; c; c = c.nextSibling) {
+          if (c.nodeType === 3) { if (!/\S/.test(c.data)) continue; var g = document.createRange(); g.selectNodeContents(c); var L = g.getClientRects(); for (var i = 0; i < L.length; i++) if (hit(L[i])) return true; continue; }
+          if (c.nodeType !== 1 || !hit(c.getBoundingClientRect())) continue;
+          if (c.matches(CTRL) || walk(c)) return true;
+        }
+        return false;
+      };
+      return ![view, $('banner'), document.querySelector('.foot')].some(function (n) { return n && walk(n); });
+    }
+    function small() { var vv = window.visualViewport; return window.innerWidth <= 980 || (vv && vv.height < window.innerHeight * 0.75); }
+    function run() {      /* บัง → ย้ายทันที · ว่าง → รอนิ่ง 400 มิลลิวินาทีแล้วตรวจซ้ำก่อนกลับ */
+      if (fab.hidden || document.body.classList.contains('chat-open') || document.body.classList.contains('locked')) return;
+      var here = fab.classList.contains('in-bar') ? 'bar' : 'corner', first = !fab.classList.contains('placed'); clearTimeout(timer);
+      if ((typing && small()) || !free(here === 'corner' ? 4 : 16)) { if (first || here === 'corner') atCorner(false); return; }
+      if (first) atCorner(true); else if (here === 'bar') timer = setTimeout(function () { if (!(typing && small()) && free(16)) atCorner(true); }, 400);
+    }
+    var isText = function (n) { return n && /^(?:INPUT|TEXTAREA|SELECT)$/.test(n.tagName || '') && !/^(?:checkbox|radio|button|submit)$/.test(n.type || ''); };
+    document.addEventListener('focusin', function (e) { typing = isText(e.target); if (typing) run(); }); document.addEventListener('focusout', function () { typing = false; clearTimeout(timer); timer = setTimeout(run, 250); });
+    window.addEventListener('resize', run); if (window.visualViewport) window.visualViewport.addEventListener('resize', run);
+    var raf = 0, soon = function () { if (!raf) raf = requestAnimationFrame(function () { raf = 0; run(); }); };
+    if (window.ResizeObserver) new ResizeObserver(run).observe(view); if (window.MutationObserver) new MutationObserver(soon).observe(view, { childList: true, subtree: true }); if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { sizeKey = ''; run(); });
+    return run;
+  }
   function setupChat() {
-    var log = el('div', { class: 'chat-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'ข้อความสนทนา' }), inp = el('textarea', { rows: '1', placeholder: 'พิมพ์คำถาม เช่น อุบัติเหตุเดือนนี้เทียบเดือนก่อน…', 'aria-label': 'คำถาม', maxlength: '500' });
+    var log = el('div', { class: 'chat-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'ข้อความสนทนา' }), inp = el('textarea', { rows: '1', placeholder: 'เช่น อุบัติเหตุเดือนนี้เทียบเดือนก่อน', 'aria-label': 'คำถาม', maxlength: '500' });
     var send = el('button', { type: 'submit', class: 'btn', text: 'ส่ง' }), quick = el('div', { class: 'chat-quick' });
     var robot = function (cls) { return el('img', { class: cls, src: ROBOT_SRC, alt: '', width: '256', height: '256', decoding: 'async', draggable: 'false' }); };
     var fab = el('button', { type: 'button', id: 'chatFab', class: 'chat-fab mode-' + fabMode(), 'aria-label': 'เปิดผู้ช่วย AI (ถาม AI)', title: 'ถาม AI', 'aria-expanded': 'false', 'aria-controls': 'chatPanel', hidden: fabMode() === 'hidden' ? '' : null }, [robot('fab-bot'), el('span', { class: 'fab-t', text: 'ถาม AI' })]);
-    /* จอแคบ: ปุ่มลอยหลบลงเมื่อเลื่อนลงอ่านข้อมูล และกลับมาเมื่อเลื่อนขึ้น/อยู่บนสุด/ถึงท้ายหน้า · ขณะพิมพ์ในช่องกรอก (แป้นพิมพ์มือถือเปิด) ปุ่มหลบไม่บังช่องกรอก */
-    var lastY = window.pageYOffset || 0;
-    window.addEventListener('scroll', function () {
-      var y = window.pageYOffset || 0, end = window.innerHeight + y >= document.documentElement.scrollHeight - 96;
-      if (isTyping() && isMobile()) fab.classList.add('fab-away'); else if (y < 24 || end || y < lastY - 6) fab.classList.remove('fab-away'); else if (y > lastY + 6) fab.classList.add('fab-away');
-      lastY = y;
-    }, { passive: true });
-    document.addEventListener('focusin', function (e) { if (isMobile() && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !panel.contains(e.target)) fab.classList.add('fab-away'); });
-    document.addEventListener('focusout', function () { setTimeout(function () { if (!isTyping()) fab.classList.remove('fab-away'); }, 150); });
+    var slot = el('div', { class: 'ai-slot mode-' + fabMode(), id: 'aiSlot' }, [fab]), place = fabPlacer(fab);
     document.addEventListener('visibilitychange', function () { document.body.classList.toggle('tab-hidden', document.hidden); });     // หยุดการเคลื่อนไหวเมื่อสลับแท็บ
     var closeB = el('button', { type: 'button', class: 'chat-x', 'aria-label': 'ปิดหน้าต่างแชต', title: 'ปิดหน้าต่างแชต', text: '×' }), scope = el('span', { class: 'chat-scope' });
     var hideB = el('button', { type: 'button', class: 'chat-hide', title: 'ซ่อนปุ่มผู้ช่วย AI (เปิดกลับได้ที่ ตั้งค่า › ตั้งค่าการแสดงผล)', text: 'ซ่อนปุ่ม' });
     var form = el('form', { class: 'chat-form' }, [inp, send]), ava = robot('chat-ava');
     var panel = el('section', { id: 'chatPanel', class: 'chat-panel', hidden: '', 'aria-label': 'ผู้ช่วย AI' }, [el('div', { class: 'chat-h' }, [ava, el('div', {}, [el('strong', { text: 'ผู้ช่วย AI' }), scope]), hideB, closeB]), log, quick, form]);
     function add(role, text, extraNode) { var m = el('div', { class: 'chat-m ' + role }, [role.indexOf('ai') === 0 ? richText(text) : el('p', { text: text }), extraNode || null]); log.appendChild(m); log.scrollTop = log.scrollHeight; return m; }
-    /* ช่วงที่ส่งให้ผู้ช่วย = ช่วงที่ผู้ใช้เห็นอยู่จริง: หน้าแรกใช้ปุ่ม วันนี้/เดือนนี้/ปีนี้/กำหนดช่วง · หน้าอื่นใช้ช่วงเดือนของหน้านั้น (คำถามที่ระบุช่วงเองจะใช้ช่วงในคำถาม) */
+    /* ช่วงที่ส่งให้ผู้ช่วย = ช่วงที่ผู้ใช้เห็นอยู่จริง: หน้าแรกใช้ปุ่ม วันนี้/เดือนนี้/ปีนี้/กำหนดช่วง · หน้ารายละเอียดใช้ช่วงของการ์ดที่กดมา (รอบ 15.3: วันนี้/ปีนี้ไม่กลายเป็นทั้งเดือน) หรือช่วงเดือนของหน้านั้น (คำถามที่ระบุช่วงเองจะใช้ช่วงในคำถาม) */
     function chatScope() {
-      if (currentPage() === 'dashboard') { var Q = periodOf(), ms = Q.months && Q.months.length ? Q.months : [Q.cm]; return { kind: Q.kind, label: Q.label, from: ms[0], to: ms[ms.length - 1] }; }
+      if (currentPage() === 'dashboard') { var Q = periodOf(), ms = Q.months && Q.months.length ? Q.months : [Q.cm]; return { kind: Q.kind === 'last' ? 'custom' : Q.kind, label: Q.label, from: ms[0], to: ms[ms.length - 1] }; }
+      var L = linkR(); if (L && (L.kind === 'year' || (L.kind === 'today' && L.from === todayStr()))) return { kind: L.kind, label: L.label, from: L.months[0], to: L.months[L.months.length - 1] };
+      if (L && !L.whole) return { kind: 'days', label: L.label, from: L.months[0], to: L.months[L.months.length - 1], dayFrom: L.from, dayTo: L.to };      /* รอบ 15.4: หน้าที่เปิดจากกราฟ/ลิงก์ของวันนั้น → คำตอบเป็นของวันนั้น ไม่ใช่ทั้งเดือน */
       return { kind: 'range', label: rangeText(), from: state.from || MONTHS[0], to: state.to || MONTHS[MONTHS.length - 1] };
     }
-    function ctx() { var sc = chatScope(); return { today: todayStr(), page: currentPage(), period: sc.kind, label: sc.label, from: sc.from, to: sc.to, dataAsOf: (DATA && ((DATA.extra || {}).generatedAt || DATA.stats.generatedAt)) || '' }; }
+    function ctx() { var sc = chatScope(); return { today: todayStr(), page: currentPage(), period: sc.kind, label: sc.label, from: sc.from, to: sc.to, dayFrom: sc.dayFrom, dayTo: sc.dayTo, dataAsOf: (DATA && ((DATA.extra || {}).generatedAt || DATA.stats.generatedAt)) || '' }; }
     function busy(on) { chat.busy = on; send.disabled = on; fab.classList.toggle('busy', on); ava.classList.toggle('busy', on); }
     /* รอบ 14·P2: ปุ่ม “ดูต่อ” จากบริการ — รับเฉพาะหน้าที่อยู่ในรายการ และช่วงวันที่รูปแบบ YYYY-MM-DD (ไม่รับ URL/JS อิสระ) */
     var ACT_OK = { traffic: 1, 'accident-map': 1, lostfound: 1, gate: 1, cctv: 1, tram: 1, 'report-guard': 1, vehicle: 1, safety: 1, 'vehicle-fleet': 1, parking: 1 }, DRX = /^\d{4}-\d{2}-\d{2}$/;
     function actBtns(list) {
       var ok = (list || []).filter(function (a) { return a && ACT_OK[a.route] && PAGES[a.route]; }).slice(0, 4); if (!ok.length) return null;
-      return el('div', { class: 'chat-act' }, ok.map(function (a) { var h = '#' + a.route + (a.route === 'traffic' && DRX.test(a.from || '') && DRX.test(a.to || '') ? '?from=' + a.from + '&to=' + a.to : '');
+      return el('div', { class: 'chat-act' }, ok.map(function (a) { var h = '#' + a.route + (LINK_CARDS[a.route] && DRX.test(a.from || '') && DRX.test(a.to || '') ? '?from=' + a.from + '&to=' + a.to + (a.cmp === 'year' ? '&cmp=year' : '') : '');
         return el('a', { class: 'chip', href: h, text: String(a.label || PAGE_TITLE[a.route] || a.route).slice(0, 60), onclick: function () { if (isMobile()) open(false); } }); }));
     }
-    var FRESH = { live: ['ev-live', 'สด'], stale: ['ev-stale', 'ผลอ่านสำเร็จล่าสุด'], snapshot: ['ev-snap', 'ไฟล์สรุป'] };
+    var FRESH = { live: ['ev-live', 'อ่านสำเร็จ'], stale: ['ev-stale', 'ผลอ่านสำเร็จล่าสุด'], snapshot: ['ev-snap', 'ไฟล์สรุป'] };
     function evList(ev) {
       if (!ev || !ev.length) return null;
       return el('ul', { class: 'chat-ev', 'aria-label': 'ที่มาและความสดของข้อมูล' }, ev.map(function (e) { var f = FRESH[e.freshness] || FRESH.snapshot;
         return el('li', {}, [el('span', { class: 'ev-tag ' + f[0], text: f[1] }), el('span', { text: ' ' + (e.name || '') + ' — ' + (e.text || '') })]); }));
     }
     function metaLine(j, sec) {
-      var t = j.mode === 'canned' ? 'ตอบจากเมนูของระบบ (ไม่ได้ใช้ AI และไม่ได้อ่านแหล่งข้อมูล)' : j.mode === 'summary' ? 'คำนวณจากข้อมูลโดยตรง (ไม่ได้ใช้ AI)' : j.mode === 'cached' ? 'ใช้คำตอบเดิมของคำถามเดียวกันกับข้อมูลรุ่นเดียวกัน' : '';
-      var n = (j.reads || []).length; t = [t, j.mode === 'canned' ? '' : n ? 'อ่านแหล่งข้อมูลสด ' + n + ' ส่วน' : 'ใช้ไฟล์สรุป (ไม่ต้องอ่านแหล่งสด)', sec != null ? sec + ' วินาที' : ''].filter(Boolean).join(' · ');
+      var t = j.mode === 'canned' ? 'ตอบจากเมนูของระบบ (ไม่ได้ใช้ AI และไม่ได้อ่านแหล่งข้อมูล)' : j.mode === 'summary' ? 'คำนวณจากข้อมูลโดยตรง (ไม่ได้ใช้ AI)' : j.mode === 'rule' ? 'ตอบตามเกณฑ์เดียวกับหน้าหลัก (คำนวณจากข้อมูลโดยตรง)' : j.mode === 'cached' ? 'ใช้คำตอบเดิมของคำถามเดียวกันกับข้อมูลรุ่นเดียวกัน' : '';
+      var n = (j.reads || []).length; t = [t, j.mode === 'canned' ? '' : n ? 'อ่านต้นทาง ' + n + ' ส่วน' : 'ใช้ไฟล์สรุป (ไม่ต้องอ่านต้นทาง)', sec != null ? sec + ' วินาที' : ''].filter(Boolean).join(' · ');
       return el('p', { class: 'chat-src', text: t });
     }
     function waitBox() {     /* รอบ 14·P2: บอกสถานะจริง — เวลาที่รอ + ปุ่มยกเลิก (ไม่แสดงขั้นตอนปลอม) */
@@ -2313,16 +2998,16 @@
       return { node: m, cancel: cancel, sec: function () { return Math.round((Date.now() - t0) / 100) / 10; }, remove: function () { clearInterval(iv); m.remove(); } };
     }
     function request(body, onOk, label) {
-      if (chat.busy) return; chat.lastReq = { body: body, onOk: onOk, label: label }; busy(true); quick.textContent = '';
+      if (chat.busy) return; var gen = authGen; chat.lastReq = { body: body, onOk: onOk, label: label }; busy(true); quick.textContent = '';
       if (label) add('user', label);
       var w = waitBox(), ctl = window.AbortController ? new AbortController() : null, cancelled = false, tm = setTimeout(function () { if (ctl) ctl.abort(); }, 40000);
       w.cancel.onclick = function () { cancelled = true; if (ctl) ctl.abort(); };
       var fail = function (t) { w.remove(); add('ai err', t, el('button', { type: 'button', class: 'btn-ghost', text: 'ลองใหม่', onclick: function (e) { e.target.closest('.chat-m').remove(); var L = chat.lastReq; request(L.body, L.onOk, ''); } })); };
       fetch(HCFG.aiApiUrl, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, signal: ctl ? ctl.signal : undefined, body: JSON.stringify(body) })
-        .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }, function () { return { s: r.status, j: null }; }); })
+        .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }, function (e) { if (ctl && ctl.signal.aborted) throw e; return { s: r.status, j: null }; }); })      /* ค้างระหว่างอ่านคำตอบจนครบเวลา = แจ้งว่าใช้เวลานาน ไม่ใช่ตอบผิดพลาด */
         .then(function (x) {
           var code = x.j && x.j.code;
-          if (x.s === 401) { if (AUTH.on) authLost(); return fail('หมดเวลาการเข้าสู่ระบบ — เข้าสู่ระบบใหม่แล้วถามอีกครั้ง'); }
+          if (AUTH.on && sessLost(x.s, code, gen)) { w.remove(); return; } if (x.s === 401 && !AUTH.on) return fail('หมดเวลาการเข้าสู่ระบบ — เข้าสู่ระบบใหม่แล้วถามอีกครั้ง');
           if (x.s === 403 && code !== 'bad-origin') return fail('บัญชีนี้ไม่มีสิทธิ์ใช้ผู้ช่วย AI');
           if (code && CHAT_ERR[code]) return fail(CHAT_ERR[code]);
           if (!x.j || x.j.status !== 'success') return fail('ผู้ช่วย AI ตอบกลับผิดพลาด (HTTP ' + x.s + ')');
@@ -2350,7 +3035,7 @@
     function open(on) {
       panel.hidden = !on; fab.setAttribute('aria-expanded', String(on)); document.body.classList.toggle('chat-open', on);
       if (!on) { window.dispatchEvent(new Event('resize')); if (!fab.hidden) fab.focus(); return; }
-      scope.textContent = 'ช่วงที่กำลังดู: ' + chatScope().label; window.dispatchEvent(new Event('resize'));
+      chat.sync(); window.dispatchEvent(new Event('resize'));
       if (!log.childNodes.length) {
         if (!HCFG.aiApiUrl) { add('ai note', 'ยังเชื่อมต่อผู้ช่วย AI ไม่ได้', el('p', { class: 'chat-src' }, ['เว็บไซต์นี้ยังไม่ได้ตั้งค่าบริการผู้ช่วย AI ที่ตรวจตัวตน จึงยังถามตอบไม่ได้ — ', el('a', { href: '#ai', text: 'ดูสิ่งที่ต้องตั้งค่า' })])); inp.disabled = true; send.disabled = true; }
         else { add('ai', 'สวัสดีครับ ผมช่วยสรุปสถิติของงานจราจรและความปลอดภัยได้ เช่น อุบัติเหตุ รถเข้า หรือของหาย และบอกได้ว่าดูรายละเอียดที่เมนูไหน — ถามต่อเนื่องได้เลย เช่น “แล้วเดือนก่อนล่ะ”');
@@ -2359,63 +3044,141 @@
       }
       if (!inp.disabled) inp.focus(); else closeB.focus();
     }
+    chat.sync = function () { scope.textContent = 'ช่วงที่กำลังดู: ' + chatScope().label; };      /* เปลี่ยนหน้า/ช่วงขณะเปิดแชตไว้ ป้ายต้องตรงกับช่วงที่จะส่ง */
     fab.onclick = function () { open(panel.hidden); }; closeB.onclick = function () { open(false); };
     hideB.onclick = function () { open(false); setFabMode('hidden'); showBanner('ซ่อนปุ่มผู้ช่วย AI แล้ว — เปิดกลับได้ที่ ตั้งค่า › ตั้งค่าการแสดงผล (หัวข้อ “ปุ่มผู้ช่วย AI”)'); setTimeout(function () { var b = $('banner'); if (b) b.hidden = true; }, 6000); };
     window.hubOpenChat = function () { if (fabMode() === 'hidden') setFabMode('robot'); open(true); };
     form.onsubmit = function (e) { e.preventDefault(); var t = inp.value.trim(); if (t) { inp.value = ''; ask(t); } };
     inp.onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.dispatchEvent(new Event('submit', { cancelable: true })); } };
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !panel.hidden && !document.querySelector('.dlg-ov, .lightbox')) open(false); });
-    document.body.appendChild(fab); document.body.appendChild(panel);
+    document.body.appendChild(panel); document.querySelector('.topbar').appendChild(slot); place();
   }
 
   /* ================= รอบ 8: Login กลาง (session ฝั่งบริการ) · ข้อมูลภายในหลัง Login · สถิติสด ================= */
   /* โหมดนี้ทำงานเมื่อหน้าเว็บถูกเปิดผ่านบริการกลาง (config: auth = "session") — การผ่าน Login ตัดสินที่บริการทุกครั้ง
    * ตัวแปร AUTH ในหน้าเว็บใช้เพียงเลือกว่าจะแสดงอะไร ไม่ใช่หลักฐานสิทธิ์ (ไม่ใช้ internalMode / localStorage / sessionStorage) */
-  var AUTH = { on: HCFG.auth === 'session', user: null, started: false, cb: null }, API = HCFG.apiBase || '/api';
+  var AUTH = { on: HCFG.auth === 'session', user: null, started: false }, API = HCFG.apiBase || '/api';
+  /* ผล: s = รหัส HTTP (0 = ไม่ได้รับคำตอบครบ) · j = JSON (ว่างถ้าไม่ใช่ JSON) · why = 'timeout' | 'net' | '' · ref = รหัส ray ตรงกับที่บริการบันทึก (รอบ 14.2) */
   function apiCall(path, opt) {
-    opt = opt || {};
-    return fetch(API + path, { method: opt.method || 'GET', credentials: 'include', cache: 'no-store', headers: opt.body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' }, body: opt.body ? JSON.stringify(opt.body) : undefined })
-      .then(function (r) { return r.json().catch(function () { return null; }).then(function (j) { var rv = r.headers.get('x-hub-rev'); if (rv) live.rev = rv; return { s: r.status, j: j || {}, ref: String(r.headers.get('cf-ray') || '').split('-')[0] }; }); }, function () { return { s: 0, j: {}, ref: '' }; });      /* รอบ 14.2: ref = รหัส ray (ไม่มีรหัสศูนย์ท้าย) ตรงกับที่บริการบันทึก · ไม่ได้รับคำตอบ = ไม่มี ref */      /* รอบ 14.1: รหัสอ้างอิงคำขอ (cf-ray) */
+    opt = opt || {}; var ref = '';
+    return timed(opt.ms || LIMIT.data, function (sig) {
+      return fetch(API + path, { method: opt.method || 'GET', credentials: 'include', cache: 'no-store', signal: sig, headers: opt.body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' }, body: opt.body ? JSON.stringify(opt.body) : undefined }).then(function (r) {
+        var rv = r.headers.get('x-hub-rev'); if (rv) live.rev = rv; ref = String(r.headers.get('cf-ray') || '').split('-')[0];
+        return r.text().then(function (t) { var j = null; try { j = JSON.parse(t); } catch (e) { j = null; } return { s: r.status, j: j && typeof j === 'object' ? j : {}, why: '', ref: ref }; });
+      });
+    }).catch(function (e) { var late = !!e && e.code === 'timeout'; return { s: 0, j: late ? { code: 'timeout' } : {}, why: late ? 'timeout' : 'net', ref: ref }; });
+  }
+  /* ผลตรวจ session ตามสัญญา API เดิม: 200 + ok + ผู้ใช้ = ใช้ได้ · 401 + no-session = ไม่มี session · อย่างอื่น (ไม่ตอบ 5xx หน้าเว็บของเครือข่าย) = ยืนยันไม่ได้ ห้ามเดา */
+  function meState(x) { return x.s === 200 && x.j.ok === true && x.j.user && typeof x.j.user.name === 'string' ? 'yes' : x.s === 401 && x.j.code === 'no-session' ? 'no' : 'fail'; }
+  function whyNot(x, ms) {
+    if (x.why === 'timeout') return 'บริการไม่ตอบภายใน ' + Math.round(ms / 1000) + ' วินาที';
+    if (!x.s) return 'เชื่อมต่อบริการไม่ได้ ตรวจอินเทอร์เน็ตของเครื่องนี้แล้วลองอีกครั้ง';
+    if (x.j.code === 'network-denied' || x.j.code === 'bad-network-config') return LOGIN_MSG[x.j.code] + (x.j.ip ? ' (IP ที่ระบบเห็น: ' + x.j.ip + ')' : '');
+    if (x.s >= 500) return 'บริการขัดข้องชั่วคราว (HTTP ' + x.s + (x.ref ? ' · รหัสอ้างอิง ' + x.ref : '') + ')';
+    return 'คำตอบที่ได้ไม่ใช่ของระบบนี้ ถ้าใช้ Wi-Fi ที่ต้องลงชื่อเข้าใช้ ให้ลงชื่อเข้าใช้ก่อน';
   }
   var LOGIN_MSG = { invalid: 'รหัสพนักงานไม่ถูกต้องหรือไม่มีสิทธิ์เข้าใช้งาน', 'rate-limited': 'ลองหลายครั้งเกินกำหนด กรุณารอสักครู่แล้วลองใหม่', 'verify-unavailable': 'ไม่สามารถตรวจสอบการเข้าสู่ระบบได้ในขณะนี้ กรุณาลองใหม่',
     'bad-network-config': 'ระบบตั้งค่าเครือข่ายไม่ถูกต้อง — แจ้งผู้ดูแลระบบ', 'network-denied': 'เข้าใช้งานไม่ได้จากเครือข่ายนี้', net: 'เชื่อมต่อบริการไม่ได้ กรุณาลองใหม่' };
+  /* ---- หน้าเข้าสู่ระบบ (รอบ 8 · รอบ 15.5: การ์ดเดียวกลางจอตามแบบรอบ 15.3 + พฤติกรรมรอบ 15.4) ----
+   * ลำดับในการ์ด: ตรา → ชื่อระบบ → ชื่อหน่วยงาน → ช่องรหัสพนักงาน → ปุ่ม · ไม่มีภาพประกอบหรือการเคลื่อนไหว
+   * คงเดิม: ช่องรหัสเดียวเก็บเป็นข้อความ (เลขศูนย์นำหน้าไม่หาย) · ส่งด้วย Enter หรือปุ่ม · กันส่งซ้ำ · ข้อความตามรหัสสถานะ · เข้าแล้วอยู่หน้าเดิมตาม #hash */
+  function touchOnly() { return !!window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches; }
   function showLogin(info) {
-    var old = $('loginView'); if (old) old.remove();
+    BOOT.end(); boot.n++; boot.tried = 0; outMark(false);      /* หน้า Login ขึ้นแล้ว: ผลตรวจ session ที่ยังค้างอยู่ไม่มีสิทธิ์เปลี่ยนหน้า */
+    hideLogin(); [].forEach.call(document.querySelectorAll('.dlg-ov, .lightbox'), function (n) { n.remove(); });      /* หน้าต่างรายละเอียดของรอบก่อนที่เปิดค้างอยู่จะบังฟอร์ม */
     document.body.classList.add('locked');
     var logo = el('div', { class: 'lg-logo' });
     if (CFG.logoUrlTemplate && CFG.logoFileId) { var im = el('img', { alt: 'ตรามหาวิทยาลัยมหิดล', referrerpolicy: 'no-referrer', decoding: 'async' }); im.onerror = function () { logo.textContent = 'ม.มหิดล'; logo.classList.add('no-img'); }; im.src = CFG.logoUrlTemplate + CFG.logoFileId; logo.appendChild(im); } else { logo.textContent = 'ม.มหิดล'; logo.classList.add('no-img'); }
-    var inp = el('input', { type: 'text', id: 'loginCode', name: 'staff-code', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '12', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', required: '', 'aria-describedby': 'loginMsg' });
-    var msg = el('p', { class: 'lg-msg', id: 'loginMsg', role: 'alert', 'aria-live': 'polite' }), btn = el('button', { type: 'submit', class: 'btn lg-btn', text: 'เข้าสู่ระบบ' }), busy = false;
-    var setMsg = function (t, kind) { msg.textContent = t || ''; msg.className = 'lg-msg' + (kind ? ' ' + kind : ''); };
-    inp.oninput = function () { var v = inp.value.replace(/[^0-9]/g, ''); if (v !== inp.value) inp.value = v; };          /* เก็บเป็นข้อความ ไม่แปลงเป็นจำนวน — รักษาเลขศูนย์นำหน้า */
-    var form = el('form', { class: 'lg-form', novalidate: '', onsubmit: function (e) {
-      e.preventDefault(); if (busy) return;
-      var code = inp.value.trim(); if (!/^[0-9]{1,12}$/.test(code)) { setMsg('กรอกรหัสพนักงานเป็นตัวเลข', 'bad'); inp.focus(); return; }
-      busy = true; btn.disabled = true; btn.textContent = 'กำลังตรวจสอบ…'; setMsg('');
-      apiCall('/login', { method: 'POST', body: { code: code } }).then(function (x) {
-        busy = false; btn.disabled = false; btn.textContent = 'เข้าสู่ระบบ';
-        if (x.s === 200 && x.j.ok && x.j.user) { inp.value = ''; AUTH.user = x.j.user; hideLogin(); authReady(); return; }
-        setMsg(LOGIN_MSG[x.j.code] || (x.s === 0 ? LOGIN_MSG.net : 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่'), 'bad'); inp.select();
+    var inp = el('input', { type: 'text', id: 'loginCode', name: 'staff-code', inputmode: 'numeric', enterkeyhint: 'go', pattern: '[0-9]*', maxlength: '12', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', required: '', 'aria-describedby': 'loginHint loginMsg' });
+    var msg = el('p', { class: 'lg-msg', id: 'loginMsg', role: 'alert', 'aria-live': 'polite' }), btn = el('button', { type: 'submit', class: 'btn lg-btn', text: 'เข้าสู่ระบบ' }), wait = el('span', { class: 'sro', role: 'status' }), busy = false;
+    /* รอบ 15.6: คำขอเข้าสู่ระบบที่ไม่ได้รับคำตอบครบ บริการอาจทำไปแล้ว → ถาม /me (อ่านอย่างเดียว) ก่อนบอกผล · ยังยืนยันไม่ได้ = unsure ปุ่มเปลี่ยนเป็นตรวจผล กดแล้วไม่ส่งรหัสซ้ำ */
+    var unsure = false, hold = function (t) { busy = true; btn.disabled = true; btn.textContent = wait.textContent = t; setMsg(''); wrong(false); };
+    var said = function (t) { busy = false; btn.disabled = false; btn.textContent = unsure ? 'ตรวจสอบผลอีกครั้ง' : 'เข้าสู่ระบบ'; wait.textContent = ''; setMsg(t, 'bad'); if (unsure) btn.focus(); else { inp.focus(); inp.select(); } fit(); };
+    var enter = function (user) { inp.value = ''; AUTH.user = user; hideLogin(); if (boot.files === 'fail') bootFiles(); boot.focus = true; bootStep(); };      /* ไฟล์เริ่มต้นที่โหลดไม่ได้ระหว่างอยู่หน้า Login อ่านใหม่ให้เอง */
+    var verify = function (x) {
+      hold('กำลังตรวจสอบผล…');
+      apiCall('/me', { ms: LIMIT.me }).then(function (m) {
+        if (!view.isConnected) return; var st = meState(m); if (st === 'yes') { enter(m.j.user); return; }
+        unsure = st === 'fail'; said(unsure ? 'ยังยืนยันผลการเข้าสู่ระบบไม่ได้ ' + whyNot(m, LIMIT.me) : !x ? 'ยังไม่ได้เข้าสู่ระบบ กรุณากดเข้าสู่ระบบอีกครั้ง' : x.why === 'timeout' ? whyNot(x, LIMIT.login) + ' ยังไม่ได้เข้าสู่ระบบ กรุณาลองใหม่' : x.s === 0 ? LOGIN_MSG.net : 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่');
       });
-    } }, [el('label', { for: 'loginCode', text: 'รหัสพนักงาน' }), inp, btn, msg]);
+    };
+    var setMsg = function (t, kind) { msg.textContent = t || ''; msg.className = 'lg-msg' + (kind ? ' ' + kind : ''); }, wrong = function (on) { if (on) inp.setAttribute('aria-invalid', 'true'); else inp.removeAttribute('aria-invalid'); };
+    inp.oninput = function () { var v = inp.value.replace(/[^0-9]/g, ''); if (v !== inp.value) inp.value = v; wrong(false); };          /* เก็บเป็นข้อความ ไม่แปลงเป็นจำนวน — รักษาเลขศูนย์นำหน้า */
+    var form = el('form', { class: 'lg-form', novalidate: '', tabindex: '-1', 'aria-label': 'เข้าสู่ระบบ', onsubmit: function (e) {
+      e.preventDefault(); if (busy) return; if (unsure) { verify(null); return; }
+      var code = inp.value.trim(); if (!/^[0-9]{1,12}$/.test(code)) { setMsg('กรอกรหัสพนักงานเป็นตัวเลข', 'bad'); wrong(true); inp.focus(); fit(); return; }
+      hold('กำลังตรวจสอบ…');
+      apiCall('/login', { method: 'POST', body: { code: code }, ms: LIMIT.login }).then(function (x) {
+        if (!view.isConnected) return;
+        if (x.s === 200 && x.j.ok === true && x.j.user && typeof x.j.user.name === 'string') enter(x.j.user);
+        else if (x.j.ok === false && typeof x.j.code === 'string') { said(LOGIN_MSG[x.j.code] || 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่'); wrong(x.j.code === 'invalid'); }      /* บริการตอบตามสัญญาว่าไม่ให้เข้า = ผลแน่นอน */
+        else verify(x);
+      });
+    } }, [el('label', { for: 'loginCode', text: 'รหัสพนักงาน' }), el('p', { class: 'sro', id: 'loginHint', text: 'กรอกเฉพาะตัวเลข รวมเลข 0 ข้างหน้า' }), inp, btn, msg, wait]);
+    /* แป้นพิมพ์มือถือเปิดหรือหมุนจอ: เลื่อนให้เห็นช่องกรอก ปุ่ม และข้อความพร้อมกัน ถ้าที่เหลือไม่พอให้เห็นช่องกรอกก่อน */
+    var vv = window.visualViewport, fit = function () {
+      if (!form.contains(document.activeElement)) return; var last = msg.textContent ? msg : btn, h = vv ? vv.height : window.innerHeight, top = vv ? vv.offsetTop : 0, a = inp.getBoundingClientRect().top - 8, b = last.getBoundingClientRect().bottom + 8;
+      if (b - a > h) { if (a < top || a > top + h / 3) inp.scrollIntoView({ block: 'start', behavior: 'auto' }); } else if (b > top + h || a < top) (b > top + h ? last : inp).scrollIntoView({ block: b > top + h ? 'end' : 'start', behavior: 'auto' });
+    };
     var view = el('div', { class: 'login', id: 'loginView', role: 'main' }, [el('div', { class: 'lg-card' }, [logo,
       el('h1', { class: 'lg-title' }, [el('span', { text: 'ระบบฐานข้อมูล' }), el('span', {}, [el('i', { text: 'งานจราจรและความปลอดภัย' }), ' ', el('i', { text: 'กองกายภาพและสิ่งแวดล้อม' })]), el('span', { text: 'มหาวิทยาลัยมหิดล' })]), form])]);
-    document.body.appendChild(view);
-    if (info && info.code && info.code !== 'no-session') setMsg((LOGIN_MSG[info.code] || LOGIN_MSG.net) + (info.ip ? ' (IP ที่ระบบเห็น: ' + info.ip + ')' : ''), 'warn');
-    else if (info && info.expired) setMsg('หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'warn');
-    try { inp.focus(); } catch (e) {}
+    document.body.appendChild(view); jumpY(0);
+    if (vv) { vv.addEventListener('resize', fit); view.__off = function () { vv.removeEventListener('resize', fit); }; }
+    if (info && info.expired) setMsg('หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'warn');
+    /* คอมพิวเตอร์: พร้อมพิมพ์ทันทีเหมือนเดิม · จอสัมผัส: ไม่เปิดแป้นพิมพ์เอง — เปิดครั้งแรกเห็นหน้าเต็ม · หมดเวลาระหว่างใช้งานย้ายตำแหน่งอ่านมาที่ฟอร์ม */
+    try { if (!touchOnly()) inp.focus({ preventScroll: true }); else if (info && info.expired) form.focus({ preventScroll: true }); } catch (e) {}
   }
-  function hideLogin() { var v = $('loginView'); if (v) v.remove(); document.body.classList.remove('locked'); }
-  function authStart(cb) {
-    AUTH.cb = cb; if (!AUTH.on) { cb(); return; }
-    apiCall('/me').then(function (x) { if (x.s === 200 && x.j.ok) { AUTH.user = x.j.user; authReady(); } else showLogin(x.s === 0 ? { code: 'net' } : x.j); });
+  function hideLogin() { var v = $('loginView'); if (v) { if (v.__off) v.__off(); v.remove(); } document.body.classList.remove('locked'); }
+  /* ================= รอบ 15.6: ลำดับการเปิดหน้าเว็บ =================
+   * สองงานเดินพร้อมกันและแยกผลกัน: (1) ตรวจ session ที่บริการ (2) โหลดไฟล์เริ่มต้น — bootStep เลือกหน้าที่ต้องแสดงจากผลที่ได้จริงเท่านั้น
+   *   ไม่มี session → หน้า Login ทันที ไม่ต้องรอไฟล์ · ยืนยัน session แล้ว + ไฟล์ครบ → เปิดระบบ · อย่างใดไปต่อไม่ได้ → บอกเรื่องนั้นพร้อมปุ่มของขั้นตอนนั้น
+   * boot.n = เลขรอบของการตรวจ session: เริ่มตรวจใหม่ เข้าหน้า Login หรือกดออกจากระบบ เลขเปลี่ยน คำตอบของรอบเก่าจึงถูกทิ้ง */
+  var boot = { me: '', files: '', n: 0, x: null, err: null, tried: 0 };      /* me: ''/yes/no/fail · files: ''/ok/fail (ว่าง = ยังรอ) */
+  function bootMe(retry) {
+    var n = ++boot.n; boot.me = ''; if (retry) BOOT.busy('กำลังตรวจสอบ…');
+    apiCall('/me', { ms: LIMIT.me }).then(function (x) {
+      if (n !== boot.n) return; boot.me = meState(x); boot.x = x; if (boot.me === 'yes') { if (outMark()) { outFail('yes'); return; } AUTH.user = x.j.user; } bootStep();
+    });
   }
+  function bootFiles(retry) {
+    boot.files = ''; if (retry) BOOT.busy('กำลังโหลด…');
+    load().then(function (d) {
+      if (extraMiss && got.extra) { d.extra = got.extra; extraMiss = ''; }
+      d.systems.categories.forEach(function (c) { c.systems.forEach(function (s) { SYS[s.id] = s; }); }); DATA = d; collectMonths(); renderStamp();
+      histMark(); window.addEventListener('hashchange', function () { histMark(); route(false); });
+      window.__hub = { rerender: function () { route(true); }, obs: function () { return liveObs.length; }, renders: function () { return routeN; }, live: function () { liveRefresh(); }, bars: bars };      /* ใช้ตรวจการทำงาน (วาดซ้ำ/จำนวนตัวสังเกตที่ยังผูกอยู่) — ไม่มีข้อมูล */
+      boot.files = 'ok';
+    }).catch(function (e) { boot.files = 'fail'; boot.err = e && e.code ? e : { code: 'format' }; }).then(bootStep);
+  }
+  function bootStep() {
+    if (!AUTH.on) {      /* โหมดหน้าสถิติรวม (ไม่มีบริการกลาง) */
+      BOOT.end(); if (boot.files === 'ok') { extraNote(); setupChat(); route(true); }
+      if (boot.files === 'fail') { $('stamp').textContent = 'โหลดข้อมูลไม่สำเร็จ'; showBanner('ยังเชื่อมต่อไฟล์สถิติรวมไม่ได้ — หน้านี้จะไม่แสดงตัวเลขใด ๆ จนกว่าจะโหลดข้อมูลจริงได้'); }
+      return;
+    }
+    if (!AUTH.user) {
+      if (boot.me === 'no' && !$('loginView')) { if (boot.lost) authClear(); showLogin(boot.lost ? { expired: true } : null); }
+      if (boot.me === 'fail' && boot.told !== boot.n) { boot.told = boot.n; bootFail('ตรวจสอบสถานะการเข้าสู่ระบบไม่ได้', whyNot(boot.x, LIMIT.me), 'ตรวจสอบอีกครั้ง', function () { bootMe(true); }); }      /* แจ้งครั้งเดียวต่อรอบ แม้ไฟล์เริ่มต้นเพิ่งโหลดเสร็จตามมา */
+      return;
+    }
+    if (boot.files === 'fail') {
+      var c = boot.err.code, f = boot.err.file || 'ไฟล์เริ่มต้น';
+      bootFail('โหลดไฟล์เริ่มต้นไม่สำเร็จ', 'ยืนยันการเข้าสู่ระบบแล้ว แต่' + f + (c === 'timeout' ? 'ไม่มาภายใน ' + LIMIT.file / 1000 + ' วินาที' : c === 'format' ? 'ผิดรูปแบบ' : c === 'net' ? 'โหลดไม่ได้' : 'โหลดไม่ได้ (' + c.toUpperCase() + ')') + ' จึงยังเปิดหน้าไม่ได้', 'โหลดไฟล์อีกครั้ง', function () { bootFiles(true); });
+      return;
+    }
+    if (boot.files !== 'ok') { BOOT.wait('เข้าสู่ระบบแล้ว กำลังโหลดไฟล์เริ่มต้น…'); return; }
+    authReady();
+  }
+  function bootFail(t, why, label, go) { boot.tried++; BOOT.fail(t, why + (boot.tried > 1 ? ' (ลองล่าสุด ' + new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' น.)' : ''), label, go); }
   function authReady() {                      /* ผ่าน Login แล้ว: เริ่มหน้าเว็บครั้งแรก หรือกลับมาหน้าที่เปิดค้างไว้ (อยู่ใน #hash ของหน้าเดียวกัน จึงไม่มีการพาไปเว็บอื่น) */
     authGen++; liveReset(); userBox(); for (var k in dsCache) delete dsCache[k]; rosterNamesState = 'none'; rosterNames = null;
-    if (!AUTH.started) { AUTH.started = true; AUTH.cb(); } else route(true);
+    var focus = boot.focus || document.activeElement === $('authWaitBtn'); boot.focus = false; BOOT.end(); boot.tried = 0; boot.lost = false;      /* ธีมที่บันทึกไว้ตั้งไว้แล้วตั้งแต่ setupShell → เฟรมแรกที่เห็นตัวระบบเป็นธีมที่ถูกต้อง · ถอดก่อนวาดเพื่อให้กราฟวัดความกว้างได้ */
+    if (!AUTH.started) { AUTH.started = true; extraNote(); try { setupChat(); } catch (e) { if (window.console) console.error(e); } }      /* ผู้ช่วย AI เป็นส่วนเสริม ตั้งค่าไม่สำเร็จไม่กันการเปิดหน้า */
+    route(true); if (focus) $('view').focus({ preventScroll: true });
     liveRefresh();
   }
-  function liveReset() { if (live.awSnap && DATA.extra) { DATA.extra.anywheel = live.awSnap; live.awSnap = null; } live.aw = null; if (live.ccSnap && DATA.stats) { DATA.stats.modules.cctv = live.ccSnap; live.ccSnap = null; } live.cc = null; live.sig = {}; live.busy = null; live.at = null; live.readAt = {}; live.lastOk = {}; live.stale = {}; live.errors = null; live.ok = null; live.errInfo = {}; live.retryN = 0; }
+  function liveReset() { if (live.base && DATA.stats && DATA.extra) { var b0 = JSON.parse(live.base); for (var kM in b0.m) DATA.stats.modules[kM] = b0.m[kM]; for (var kX in b0.x) DATA.extra[kX] = b0.x[kX]; collectMonths(); }      /* รอบ 15: คืนค่าไฟล์สรุป — ยอดสดของรอบ Login ก่อนไม่ค้างเป็น “ไฟล์สรุป” ของรอบใหม่ */
+    if (live.awSnap && DATA.extra) { DATA.extra.anywheel = live.awSnap; live.awSnap = null; } live.aw = null; if (live.ccSnap && DATA.stats) { DATA.stats.modules.cctv = live.ccSnap; live.ccSnap = null; } live.cc = null; live.sig = {}; live.busy = null; live.at = null; live.readAt = {}; live.lastOk = {}; live.stale = {}; live.errors = null; live.ok = null; live.errInfo = {}; live.retryN = 0; live.more = false; live.last = null; }
   /* แพตช์ท้าย: ข้อความเวลาของแหล่ง k — อ่านสำเร็จรอบนี้ = เวลาอ่านจริง · รอบล่าสุดล้ม = เวลาอ่านสำเร็จครั้งก่อน + บอกว่าไม่สำเร็จ
    * ยังไม่เคยอ่านสด (ไม่ Login/ไฟล์สรุป) = “ไฟล์สรุป …” — ไม่ใช้เวลาตอบคำขอหรือเวลาของแหล่งอื่นแทน */
   function srcReadTxt(k, snapAt) {
@@ -2424,9 +3187,32 @@
     if (live.errors && (live.errors[k] || live.errors.all)) return (last ? dLabel(last) : 'ยังไม่เคยอ่านสำเร็จ') + ' (รอบล่าสุดอ่านไม่สำเร็จ)';
     return last ? dLabel(last) : 'ไฟล์สรุป ' + (/^\d{4}-\d\d-\d\d \d/.test(snapAt || '') ? dLabel(snapAt) : snapAt || 'ไม่ทราบ');
   }      /* รอบ 13: ข้ามรุ่น Login ไม่ใช้สถานะ/เวลาอ่านของรุ่นก่อน */
-  function authLost() { if (!AUTH.on || !AUTH.user) return; AUTH.user = null; authGen++; liveReset(); for (var k in dsCache) delete dsCache[k]; userBox(); $('view').textContent = ''; dropObs(); showLogin({ expired: true }); }
-  function logout() { authGen++; liveReset(); clearTimeout(live.timer); apiCall('/logout', { method: 'POST', body: {} }).then(function () { AUTH.user = null; for (var k in dsCache) delete dsCache[k]; userBox(); $('view').textContent = ''; dropObs();
-    try { location.reload(); } catch (e) { showLogin(null); } }); }      /* รอบ 12: โหลดหน้าใหม่หลังออกจากระบบ — ล้างข้อมูลสด/รายการทั้งหมดออกจากหน่วยความจำของแท็บ */
+  /* ล้างข้อมูลภายในของแท็บ (ใช้ทั้งหมดเวลาและออกจากระบบ) — authGen เปลี่ยน คำตอบที่ยังค้างอยู่จึงไม่มีผล */
+  function authClear() { AUTH.user = null; authGen++; boot.n++; liveReset(); clearTimeout(live.timer); for (var k in dsCache) delete dsCache[k]; rosterNames = null; rosterNamesState = 'none'; userBox(); $('view').textContent = ''; dropObs(); }
+  function authLost() { if (!AUTH.on || !AUTH.user) return; authClear(); showLogin({ expired: true }); }
+  /* รอบ 15.6: 401 ที่ตรงสัญญา (code no-session) ของรอบ Login นี้เท่านั้นที่แปลว่า session หมดอายุหรือถูกถอน
+   * · คำตอบของรอบก่อน = ไม่มีผล · 401 รูปแบบอื่น (เช่นอุปกรณ์เครือข่าย) = แหล่งนั้นอ่านไม่สำเร็จ แล้วถาม /me ให้แน่ใจเบื้องหลัง — คืน true เมื่อผู้เรียกต้องหยุด */
+  function sessLost(s, code, gen) { if (gen !== authGen) return true; if (s !== 401) return false; if (code === 'no-session') { authLost(); return true; } sessCheck(); return false; }
+  function sessCheck() { if (authChk) return; var g = authGen; authChk = apiCall('/me', { ms: LIMIT.me }).then(function (x) { authChk = null; if (g === authGen && meState(x) === 'no') authLost(); }); }
+  /* ออกจากระบบ: ซ่อนและล้างข้อมูลทันที → ส่งคำขอครั้งเดียว → บอกผลตามที่บริการยืนยัน
+   *   ตอบ ok ตามสัญญา หรือ /me บอกว่าไม่มี session แล้ว = ออกสำเร็จ (โหลดหน้าใหม่เพื่อล้างหน่วยความจำของแท็บ แบบเดิม) · นอกนั้นซ่อนต่อและให้ผู้ใช้กดลองอีกครั้งเอง */
+  function outFail(st, m) { bootFail(st === 'yes' ? 'ยังออกจากระบบไม่สำเร็จ' : 'ยังยืนยันการออกจากระบบไม่ได้', (st === 'yes' ? 'บริการแจ้งว่าบัญชีนี้ยังเข้าสู่ระบบอยู่' : whyNot(m, LIMIT.me) + ' บัญชีนี้อาจยังเข้าสู่ระบบอยู่') + ' ข้อมูลในหน้านี้ถูกซ่อนไว้แล้ว กรุณาออกจากระบบอีกครั้งก่อนเลิกใช้เครื่องนี้', 'ออกจากระบบอีกครั้ง', logout); }
+  /* จำเฉพาะแท็บนี้ว่ากดออกจากระบบแล้วแต่ยังไม่ยืนยันผล — รีเฟรชแล้วยังซ่อนข้อมูลต่อจนกว่าจะเห็นหน้า Login (ใช้เพื่อซ่อนเท่านั้น ไม่ใช่หลักฐานสิทธิ์ ไม่มีข้อมูลบุคคล) */
+  function outMark(on) { try { if (on === undefined) return sessionStorage.getItem('hub.out') === '1'; if (on) sessionStorage.setItem('hub.out', '1'); else sessionStorage.removeItem('hub.out'); } catch (e) {} return false; }
+  function logout() {
+    outMark(true); var again = !AUTH.user; if (AUTH.user) { authClear(); BOOT.wait('กำลังออกจากระบบ…'); } else BOOT.busy('กำลังออกจากระบบ…');
+    var n = ++boot.n, done = function () { BOOT.wait('ออกจากระบบแล้ว กำลังกลับไปหน้าเข้าสู่ระบบ…'); if (window.__HUB_PREVIEW__) { showLogin(null); return; } try { location.reload(); } catch (e) { showLogin(null); } };
+    apiCall('/logout', { method: 'POST', body: {}, ms: LIMIT.logout }).then(function (x) {
+      if (n !== boot.n) return; if (x.s === 200 && x.j.ok === true) { done(); return; }
+      if (again) BOOT.busy('กำลังตรวจสอบผล…'); else BOOT.wait('กำลังตรวจสอบผลการออกจากระบบ…');
+      apiCall('/me', { ms: LIMIT.me }).then(function (m) {
+        if (n !== boot.n) return; var st = meState(m); if (st === 'no') done(); else outFail(st, m);
+      });
+    });
+  }
+  /* กลับมาหน้านี้ด้วยปุ่มย้อนกลับของเบราว์เซอร์ (หน้าถูกพักไว้ทั้งหน้า): ซ่อนไว้ตั้งแต่ตอนออก แล้วยืนยันสิทธิ์กับบริการก่อนแสดงข้อมูลเดิม */
+  window.addEventListener('pagehide', function (e) { if (e.persisted && AUTH.on && AUTH.user) BOOT.wait('กำลังตรวจสอบสถานะการเข้าสู่ระบบ…'); });
+  window.addEventListener('pageshow', function (e) { if (!e.persisted || !AUTH.on || !AUTH.user) return; BOOT.wait('กำลังตรวจสอบสถานะการเข้าสู่ระบบ…'); boot.lost = true; AUTH.user = null; bootMe(); });
   /* รอบ 12: ข้อความท้ายหน้าตามสถานะจริง — ก่อน Login แสดงเฉพาะสถิติรวม · หลัง Login มีข้อมูลภายในบางส่วน และแบบฟอร์มภายในบางรายการยังไม่เปิดบันทึก */
   var FOOT0 = null;
   function footText() { var f = document.querySelector('.foot'); if (!f) return; if (FOOT0 == null) FOOT0 = f.textContent;
@@ -2439,8 +3225,13 @@
   }
   /* สถิติสด: อ่านต้นทางผ่านบริการ ณ เวลาที่เรียก — ส่วนที่อ่านไม่สำเร็จคงข้อมูลล่าสุดในไฟล์ไว้และบอกสถานะ (ไม่เติม 0 ไม่เปลี่ยนเวลาให้ดูสด) */
   var live = { at: null, errors: null, timer: null, sig: {}, busy: null, readAt: {}, lastOk: {}, stale: {}, errInfo: {}, retryN: 0 }, authGen = 0;      /* รอบ 14.1: errInfo[k] = { code, ref, stage, at } (เวลาที่พยายามครั้งล่าสุด) */
+  function liveBase() {      /* รอบ 15: เก็บค่าไฟล์สรุปก่อนถูกแทนด้วยข้อมูลสดครั้งแรก */
+    if (live.base || !DATA) return; var M = DATA.stats.modules, X = DATA.extra || {}, b = { m: {}, x: {} };
+    ['incidents', 'lostfound', 'gate', 'vehicleRegistration'].forEach(function (k) { if (M[k]) b.m[k] = M[k]; }); ['incidentsDaily', 'lostfoundDaily', 'lostfoundStatus', 'ruenthaiSurvey'].forEach(function (k) { if (X[k]) b.x[k] = X[k]; }); live.base = JSON.stringify(b);
+  }
   function liveApply(j) {
     var M = DATA.stats.modules, X = DATA.extra;
+    liveBase();
     if (M.incidents && !live.snapInc) live.snapInc = { updated: M.incidents.updated, total: M.incidents.total };      /* รอบ 14: จำวันที่ของไฟล์สรุปไว้ก่อนถูกแทนด้วยข้อมูลสด */
     if (j.incidents && dsCache.incidents && dsCache.incidents.n != null && dsCache.incidents.n !== j.incidents.total) delete dsCache.incidents;      /* รอบ 14: รายการในหน่วยความจำคนละรุ่นกับยอดรวม → อ่านรายการใหม่ */
     ['incidents', 'lostfound', 'gate'].forEach(function (k) { if (j[k] && M[k]) { for (var f in j[k]) M[k][f] = j[k][f]; } });
@@ -2464,17 +3255,24 @@
     if ((live.busy && live.busy.gen === authGen && live.busy.n > 0) || Date.now() - (live.manualAt || 0) < 15000) { if (btn) { btn.disabled = true; setTimeout(function () { btn.disabled = false; }, 3000); } return; }
     live.manualAt = Date.now(); live.retryN = 0; if (btn) btn.disabled = true; liveRefresh();
   }
+  /* รอบ 15: หน้าหลักขอเฉพาะแหล่งของตัวเลขหลักก่อน (inc/rest/cctv) · ชุดทะเบียนนักศึกษา–เรือนไทย (private) และ Anywheel (aw) เริ่มเมื่อเลื่อนถึงส่วนที่ใช้ หรือเมื่อเปิดหน้าอื่น */
+  var LIVE_MAIN = ['inc', 'rest', 'cctv'], LIVE_MORE = ['private', 'aw'];
+  function liveMore() { if (live.more) return; live.more = true; if (AUTH.on && AUTH.user && live.last && HCFG.liveStatsUrl) liveFetch(LIVE_MORE); }
   function liveRefresh() {
     if (!AUTH.on || !AUTH.user || !HCFG.liveStatsUrl) return;
     clearTimeout(live.timer); live.timer = setTimeout(liveRefresh, 5 * 60000);
     if (document.hidden) { live.due = true; return; }
     if (live.busy && live.busy.gen === authGen && live.busy.n > 0) return;      /* รอบ 13: ตัวนับงานผูกกับรุ่น Login — คำตอบของรุ่นก่อนไม่ลดตัวนับของรุ่นใหม่ */
-    var gen = authGen, busy = live.busy = { gen: gen, n: 5 }; live.due = false; live.last = Date.now();
+    live.due = false; live.last = Date.now(); liveFetch(live.more ? LIVE_MAIN.concat(LIVE_MORE) : LIVE_MAIN);
+  }
+  function liveFetch(scopes) {
+    var gen = authGen, want = function (k) { return scopes.indexOf(k) >= 0; }, busy = live.busy && live.busy.gen === gen && live.busy.n > 0 ? live.busy : (live.busy = { gen: gen, n: 0 }); busy.n += scopes.length;
     var draw = function (sig, scope) {
       var dayCh = !!state.renderDay && state.renderDay !== todayStr();      /* รอบ 13 ต่อ: ข้าม 00:00 (เวลาไทย) → “วันนี้/เดือนนี้” เปลี่ยนความหมาย วาดใหม่แม้ข้อมูลเท่าเดิม */
       if (!dayCh) liveStampsUpdate(); liveNoteDraw();
       if (live.sig[scope] === sig && !dayCh) return; var firstTime = live.sig[scope] == null; live.sig[scope] = sig;
       if (scope !== 'aw') collectMonths();      /* รอบ 14.3: Anywheel ไม่กำหนดช่วงเดือนของหน้า (ไม่รีเซ็ตช่วงที่ผู้ใช้เลือก) */
+      if (state.curPage === 'dashboard' && !dayCh) { if (state.period === 'custom' && xh && xh.mk !== MONTHS.join() && !uiBusy()) { route(true); return; } xPaint(); xRedo(scope); return; }      /* รอบ 15: หน้าหลักอัปเดตเฉพาะการ์ด/กล่องที่เปลี่ยน ไม่วาดทั้งหน้า */
       if (uiBusy()) { live.pending = true; return; }
       if (scope === 'private' && !firstTime && !dayCh && !LIVE_PRIVATE_PAGES[state.curPage]) return;
       if (scope === 'aw' && !dayCh && !LIVE_AW_PAGES[state.curPage]) return;
@@ -2484,11 +3282,10 @@
     var done = function () { busy.n = Math.max(0, busy.n - 1); };
     /* รอบ 14: เหตุการณ์ (inc) แยกจาก L&F/รถเข้า (rest) — หน้าเหตุการณ์ไม่ต้องรอแหล่งที่ไม่เกี่ยวข้อง
      * ส่วนที่อ่านล้มแต่บริการมีผลสำเร็จล่าสุด: j.stale[k] = { at, error } → ใช้ตัวเลขนั้นพร้อมบอกว่าอ่านสำเร็จล่าสุดเมื่อใด (ไม่ถือว่าสด) */
-    [['inc', ['incidents'], ['incidents', 'incidentsDaily']], ['rest', ['lostfound', 'lostfoundYear', 'gate'], ['lostfound', 'lostfoundStatus', 'gate', 'lostfoundDaily']]].forEach(function (q) {
+    [['inc', ['incidents'], ['incidents', 'incidentsDaily']], ['rest', ['lostfound', 'lostfoundYear', 'gate'], ['lostfound', 'lostfoundStatus', 'gate', 'lostfoundDaily']]].filter(function (q) { return want(q[0]); }).forEach(function (q) {
       var parts = q[1];
       apiCall('/stats?scope=' + q[0]).then(function (x) {
-        done(); if (gen !== authGen) return;
-        if (x.s === 401) { authLost(); return; }
+        done(); if (sessLost(x.s, x.j.code, gen)) return;
         var errs = Object.assign({}, live.errors || {}); delete errs.all; parts.forEach(function (k) { delete errs[k]; delete live.stale[k]; delete live.errInfo[k]; });      /* รอบ 14.1: ล้างเฉพาะแหล่งของคำขอนี้ (ไม่ล้างของแหล่งอื่น) */
         var tAt = nowStamp();
         if (x.s !== 200 || !x.j.ok) { parts.forEach(function (k) { errs[k] = x.j.code || 'http ' + x.s; live.errInfo[k] = { code: errs[k], ref: x.j.ref || x.ref || '', stage: x.s ? 'request' : 'network', http: x.s, at: tAt };      /* รอบ 14.2: body ไม่ใช่ JSON ก็ยังได้ ref จากหัว cf-ray */ delete live.readAt[k]; }); live.errors = Object.keys(errs).length ? errs : null; liveRetrySchedule(); liveStampsUpdate(); liveNoteDraw(); return; }
@@ -2502,18 +3299,16 @@
         draw(liveSig(j, q[2]), q[0]);
       });
     });
-    apiCall('/stats?scope=private').then(function (x) {
-      done(); if (gen !== authGen) return;
-      if (x.s === 401) { authLost(); return; }        /* รอบ 13: ชุดส่วนตัวตอบ 401 ก็ถือว่าหมดสิทธิ์ (เดิมเงียบ) */
+    if (want('private')) apiCall('/stats?scope=private').then(function (x) {
+      done(); if (sessLost(x.s, x.j.code, gen)) return;        /* รอบ 13: ชุดส่วนตัวตอบ 401 ก็ถือว่าหมดสิทธิ์ (เดิมเงียบ) */
       if (x.s !== 200 || !x.j.ok) { applyLive10({ errors: { studentMoto: x.j.code || 'http ' + x.s, ruenthai: x.j.code || 'http ' + x.s } }); draw('err' + x.s, 'private'); return; }
       applyLive10(x.j); live.readAt = Object.assign({}, live.readAt, x.j.sourceReadAt || {}); var a = x.j.studentMoto, r = x.j.ruenthai;
       draw(liveSig(x.j, ['studentMoto', 'ruenthai']), 'private');
     });
     /* รอบ 14.3: Anywheel อ่านสดจากชีท “ข้อมูล Anywheel new” — คำขอแยก (ชุดหลักไม่ต้องรอ) · ล้มแล้วไม่ขึ้นแถบเตือนของแหล่งอื่น (สถานะอยู่ที่ส่วน Anywheel เอง) */
     /* รอบ 14.5: CCTV อ่านสดจาก CCTV_Requests (ผ่านตัวกลางของเจ้าของไฟล์) — คำขอแยก · ล้มแล้วใช้ผลสำเร็จล่าสุด/ไฟล์สรุปพร้อมป้ายในส่วน CCTV ไม่ขึ้นแถบเตือนของแหล่งอื่น */
-    apiCall('/stats?scope=cctv').then(function (x) {
-      done(); if (gen !== authGen) return;
-      if (x.s === 401) { authLost(); return; }
+    if (want('cctv')) apiCall('/stats?scope=cctv').then(function (x) {
+      done(); if (sessLost(x.s, x.j.code, gen)) return;
       var prev = live.cc || {}, tAt = nowStamp();
       if (x.s !== 200 || !x.j.ok) { live.cc = { err: x.j.code || 'http ' + x.s, ref: x.j.ref || x.ref || '', at: tAt, lastOk: prev.lastOk || '', http: x.s }; liveStampsUpdate(); return; }
       var j = x.j, rd = (j.sourceReadAt || {}).cctv || '', st = (j.stale || {}).cctv || null, M = DATA.stats.modules;
@@ -2521,9 +3316,8 @@
       live.cc = { readAt: rd, stale: st, err: (j.errors || {}).cctv || '', ref: x.ref || '', at: tAt, http: 200, lastOk: rd || (st && st.at > (prev.lastOk || '') ? st.at : prev.lastOk) || '' };
       liveStampsUpdate(); draw(liveSig(j, ['cctv']), 'cctv');
     });
-    apiCall('/stats?scope=aw').then(function (x) {
-      done(); if (gen !== authGen) return;
-      if (x.s === 401) { authLost(); return; }
+    if (want('aw')) apiCall('/stats?scope=aw').then(function (x) {
+      done(); if (sessLost(x.s, x.j.code, gen)) return;
       var prev = live.aw || {}, tAt = nowStamp();
       if (x.s !== 200 || !x.j.ok) { live.aw = { err: x.j.code || 'http ' + x.s, ref: x.j.ref || x.ref || '', at: tAt, lastOk: prev.lastOk || '', http: x.s }; liveStampsUpdate(); return; }
       var j = x.j, rd = (j.sourceReadAt || {}).anywheel || '', st = (j.stale || {}).anywheel || null;
@@ -2546,11 +3340,11 @@
     var c = mod('cctv'), L = live.cc, d = ccDataTxt(), snap = live.ccSnap || c; if (!c) return '';
     var snapTxt = 'ไฟล์สรุป ณ ' + dLabel((snap && (snap.checkedAt || snap.updated)) || '');
     if (!(AUTH.on && AUTH.user)) return snapTxt + ' · ' + d;
-    if (!L) return snapTxt + ' · ' + d + ' · กำลังอ่านข้อมูลสด…';
-    if (L.readAt && !L.err) return 'ข้อมูลสด · อ่านจากต้นทางเมื่อ ' + dLabel(L.readAt) + ' · ' + d;
+    if (!L) return snapTxt + ' · ' + d + ' · กำลังอ่านข้อมูลจากต้นทาง…';
+    if (L.readAt && !L.err) return 'ระบบอ่านข้อมูลเมื่อ ' + dLabel(L.readAt) + ' · ' + d;
     var last = L.stale ? L.stale.at : L.lastOk, why = srcWhy(L.err) + (L.ref ? ' · รหัสอ้างอิง ' + L.ref : '');
     if (last) return 'ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ ' + dLabel(last) + ' · รอบล่าสุดอ่านไม่สำเร็จ (' + why + ') · ' + d;
-    return 'แสดง' + snapTxt + ' (ไม่ใช่ข้อมูลสด) · ' + d + ' — อ่านต้นทางไม่สำเร็จ (' + why + ')';
+    return 'แสดง' + snapTxt + ' · ' + d + ' — อ่านต้นทางไม่สำเร็จ (' + why + ')';
   }
   function ccStateNode() { var p = el('p', { class: 'src-state', role: 'status', text: ccStateTxt() }); p.classList.add('live-ts'); p.__ts = ccStateTxt; return p; }
   /* ยอดตามช่วงที่เลือก (ใช้รายละเอียดรายเดือนจากบริการ) — ไฟล์สรุปเดิมไม่มีรายละเอียดรายเดือน → ใช้ยอดทุกช่วงและบอกว่าเป็นทุกช่วง */
@@ -2566,8 +3360,8 @@
   function awStateTxt() {
     var aw = extra('anywheel'), L = live.aw, d = awDataTxt(); if (!aw) return '';
     if (!(AUTH.on && AUTH.user)) return 'ไฟล์สรุป ณ ' + dLabel(aw.checkedAt || '') + ' · ' + d;
-    if (!L) return 'ไฟล์สรุป ณ ' + dLabel((live.awSnap || aw).checkedAt || '') + ' · ' + d + ' · กำลังอ่านข้อมูลสด…';
-    if (L.readAt && !L.err) return 'ข้อมูลสด · อ่านจากต้นทางเมื่อ ' + dLabel(L.readAt) + ' · ' + d;
+    if (!L) return 'ไฟล์สรุป ณ ' + dLabel((live.awSnap || aw).checkedAt || '') + ' · ' + d + ' · กำลังอ่านข้อมูลจากต้นทาง…';
+    if (L.readAt && !L.err) return 'ระบบอ่านข้อมูลเมื่อ ' + dLabel(L.readAt) + ' · ' + d;
     var last = L.stale ? L.stale.at : L.lastOk;
     if (last) return 'ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ ' + dLabel(last) + ' · รอบล่าสุดอ่านไม่สำเร็จ (' + srcWhy(L.err) + (L.ref ? ' · รหัสอ้างอิง ' + L.ref : '') + ') · ' + d;
     return 'แสดงไฟล์สรุป ณ ' + dLabel((live.awSnap || aw).checkedAt || '') + ' · ' + d + ' — อ่านต้นทางไม่สำเร็จ (' + srcWhy(L.err) + (L.ref ? ' · รหัสอ้างอิง ' + L.ref : '') + ')';
@@ -2602,7 +3396,8 @@
   function liveNoteDraw() {      /* รอบ 14.1: ข้อความหลักภาษาเข้าใจง่าย + รายละเอียด (ชื่อแหล่งภาษาไทย/เวลาที่อ่านสำเร็จ/เวลาที่พยายาม/สาเหตุ/รหัสอ้างอิง) + ปุ่มลองใหม่ */
     var b = $('banner'); if (!b || !AUTH.on) return;
     var ks = live.errors ? Object.keys(live.errors).filter(function (k) { return k !== 'all'; }) : [];
-    if (!ks.length) { if (b.__live) { b.hidden = true; b.textContent = ''; b.__live = false; } return; }
+    if (!ks.length || state.curPage === 'dashboard') {      /* รอบ 15: หน้าหลักแสดงสถานะที่การ์ดและกล่อง “ข้อมูลที่ต้องตรวจสอบ” (มีรายละเอียด ปุ่มลองใหม่ และคัดลอกรายงาน) จึงไม่ขึ้นแถบซ้ำ */
+      if (b.__live) { b.hidden = true; b.textContent = ''; b.__live = false; } return; }
     var wasOpen = !!(b.querySelector('details') && b.querySelector('details').open), noLast = ks.filter(function (k) { return !liveShownAt(k); });
     b.textContent = ''; b.hidden = false; b.__live = true;
     b.appendChild(el('span', { text: 'อัปเดตข้อมูลบางรายการไม่สำเร็จ ขณะนี้' + (noLast.length ? (noLast.length === ks.length ? 'แสดงไฟล์สรุปแทน' : 'แสดงข้อมูลที่อ่านสำเร็จล่าสุด (บางรายการเป็นไฟล์สรุป)') : 'แสดงข้อมูลที่อ่านสำเร็จล่าสุด') + ' ' }));
@@ -2644,16 +3439,22 @@
     return el('div', { class: 'kstrip', style: '--kc:' + color }, [el('div', { class: 'ks-h', text: title }), el('div', { class: 'ks-v' }, [el('b', { text: value }), unit ? el('span', { text: ' ' + unit }) : null]),
       parts && parts.length ? el('dl', { class: 'ks-p' }, parts.reduce(function (a, p) { a.push(el('dt', { text: p[0] })); a.push(el('dd', { text: p[1] })); return a; }, [])) : null, note ? el('p', { class: 'ks-n', text: note }) : null]);
   }
+  /* รอบ 15.3: ช่วงวันที่ของรายการ (เหตุการณ์ · Lost & Found) — ตั้งจากลิงก์หนึ่งครั้งต่อการเปิดหน้า ผู้ใช้เปลี่ยนต่อได้
+   *   ช่วงของลิงก์ไม่มีรายการ = แสดงว่าไม่มี (เดิมตัวกรองหลุดไปเป็นทั้งช่วงข้อมูล) · เปิดหน้าโดยไม่มีลิงก์ = เลิกใช้ช่วงของลิงก์ก่อน · คืนวันสุดท้ายที่เลือกได้ */
+  function listRange(st, min, max) {
+    var R = linkR(), k = (state.pageSeq || 0) + '|' + location.hash;
+    if (st.hqKey !== k) { st.hqKey = k; if (R) { st.from = R.from; st.to = R.to; st.autoFrom = st.autoTo = false; st.byLink = true; st.page = 0; } else if (st.byLink) { st.autoFrom = st.autoTo = true; st.byLink = false; st.page = 0; } }
+    if (st.autoFrom || !st.from) st.from = min; if (st.autoTo || !st.to) st.to = max; return max > todayStr() ? max : todayStr();
+  }
+  function listEmpty(st, n) { return n ? 'ไม่พบรายการที่ตรงกับเงื่อนไข' : 'ไม่มีรายการที่บันทึกในช่วง ' + dRange(st.from, st.to); }
   var incMapCtx = { map: null, layer: null, pts: [], pick: null };
   function incidentBlock() {
     return section('รายละเอียดรายงานเหตุการณ์', { note: 'ข้อมูลภายใน — อ่านจากรายงานเหตุการณ์ ณ เวลาที่เปิดหน้า' }, [dataView('incidents', function (all) {
       all = all.slice().sort(function (a, b) { return (a.date + (a.time || '')) < (b.date + (b.time || '')) ? 1 : -1; });
-      var min = all.reduce(function (a, r) { return r.date < a ? r.date : a; }, '9999-12-31'), max = all.reduce(function (a, r) { return r.date > a ? r.date : a; }, '0000-01-01');
+      var min = all.reduce(function (a, r) { return r.date < a ? r.date : a; }, '9999-12-31'), max = all.reduce(function (a, r) { return r.date > a ? r.date : a; }, '0000-01-01'); if (!all.length) min = max = todayStr();
       var years = {}; all.forEach(function (r) { years[r.date.slice(0, 4)] = 1; }); var yl = Object.keys(years).sort();
       var st = state.incB || (state.incB = { from: min, to: max, autoFrom: true, autoTo: true, type: 'all', q: '', asc: false, page: 0, year: yl.indexOf(String(bkkNow().y)) >= 0 ? String(bkkNow().y) : yl[yl.length - 1] });
-      { var hq = hashQuery(), hk = (state.pageSeq || 0) + '|' + location.hash;      /* รอบ 14·P2: ลิงก์ “ดูต่อ” จากผู้ช่วย AI (#traffic?from=…&to=…) ใช้ครั้งเดียวต่อการเปิดหน้า — ผู้ใช้เปลี่ยนตัวกรองต่อได้ */
-        if (st.hqKey !== hk && (hq.from || hq.to)) { st.hqKey = hk; if (/^\d{4}-\d{2}-\d{2}$/.test(hq.from || '')) { st.from = hq.from < min ? min : hq.from; st.autoFrom = false; } if (/^\d{4}-\d{2}-\d{2}$/.test(hq.to || '')) { st.to = hq.to > max ? max : hq.to; st.autoTo = false; } if (st.from > st.to) { st.from = min; st.to = max; st.autoFrom = st.autoTo = true; } st.page = 0; } }
-      if (st.autoFrom || st.from < min || st.from > max) st.from = min; if (st.autoTo || st.to > max || st.to < min) st.to = max;      /* รอบ 14: ค่าเริ่มต้น “ทั้งช่วงข้อมูล” ขยายตามรายการใหม่ · ผู้ใช้เลือกเองแล้วคงไว้ */
+      var lim = listRange(st, min, max);
       var host = el('div', { class: 'incb' }), kp = el('div', { class: 'kstrips' }), yr = el('div'), list = el('div', { class: 'incb-list' }), mapBox = el('div');
       var inRangeRows = function () { return all.filter(function (r) { return r.date >= st.from && r.date <= st.to; }); };
       function open(r) { openIncident(r); }                       /* รายละเอียดแบบเดียวกับ “รายละเอียดเหตุการณ์วันนี้” บนหน้าแรก (incDetail) */
@@ -2684,7 +3485,7 @@
         list.appendChild(el('div', { class: 'lu-bar' }, [selectOf('ประเภทเหตุการณ์', [['all', 'ทุกประเภท (' + num(rows.length) + ')']].concat(Object.keys(types).sort().map(function (t) { return [t, t + ' (' + num(types[t]) + ')']; })), types[st.type] ? st.type : 'all', function (v) { st.type = v; st.page = 0; redraw(); }),
           el('button', { type: 'button', class: 'btn-ghost', 'aria-pressed': String(st.asc), text: st.asc ? 'เรียง: เก่า → ใหม่' : 'เรียง: ใหม่ → เก่า', onclick: function () { st.asc = !st.asc; st.page = 0; drawList(rows); } }), q]));
         list.appendChild(el('p', { class: 'lu-count', role: 'status', text: num(f.length) + ' เหตุการณ์' + (f.length !== rows.length ? ' (จาก ' + num(rows.length) + ' ในช่วงวันที่)' : '') }));
-        if (!f.length) { list.appendChild(el('div', { class: 'empty', text: 'ไม่พบเหตุการณ์ที่ตรงกับเงื่อนไข' })); return f; }
+        if (!f.length) { list.appendChild(el('div', { class: 'empty', text: listEmpty(st, rows.length) })); return f; }
         list.appendChild(el('div', { class: 'it-grid inc' }, f.slice(st.page * per, st.page * per + per).map(function (r) {
           return itemCard({ img: (r.images || [])[0], title: r.place || 'ไม่ระบุสถานที่', tag: r.type, sub: fdate(r.date) + (r.time ? ' · ' + r.time + ' น.' : '') + (r.injured ? ' · บาดเจ็บ/ป่วย ' + r.injured + ' คน' : ''), meta: r.id, open: function () { open(r); } }); })));
         var pg = pager(st, pages, function () { drawList(rows); }, list); if (pg) list.appendChild(pg);
@@ -2696,9 +3497,10 @@
         var noLL = rows.filter(function (r) { var c = incCat(r); return (c === 'road' || c === 'gen' || c === 'work') && (r.lat == null || r.lng == null); }).length;
         if (incMapCtx.map) { try { incMapCtx.map.remove(); } catch (e) {} incMapCtx.map = null; incMapCtx.layer = null; }
         mapBox.textContent = '';
+        incMapCtx.pick = function (p) { open(p.row); };
         var fig = figure('แผนที่จุดเกิดอุบัติเหตุ', num(pts.length) + ' จุดในช่วงวันที่และตัวกรองด้านบน' + (noLL ? ' · อีก ' + num(noLL) + ' เหตุไม่มีพิกัด' : '') + ' · กดหมุดเพื่อดูรายละเอียด', el('div', { class: 'dash-map incb-map' }));
         var box = fig.querySelector('.incb-map'); mapBox.appendChild(fig);
-        var plan = function (msg) { box.textContent = ''; box.appendChild(el('div', { class: 'map-warn', role: 'status' }, [el('b', { text: msg })])); var w = el('div', { class: 'map-svg map-mini' }); drawPlan(w, pts, b); box.appendChild(w); };
+        var plan = function (msg) { box.textContent = ''; box.appendChild(el('div', { class: 'map-warn', role: 'status' }, [el('b', { text: msg })])); var w = el('div', { class: 'map-svg map-mini' }); drawPlan(w, pts, b, incMapCtx.pick); box.appendChild(w); };
         if (!pts.length) { box.appendChild(el('div', { class: 'empty', text: 'ไม่มีอุบัติเหตุที่มีพิกัดในเงื่อนไขนี้' })); return; }
         if (!tilesAllowed()) { plan('เปิดจากไฟล์ในเครื่อง จึงแสดงเป็นแผนผังตามพิกัด'); return; }
         box.appendChild(el('div', { class: 'empty', role: 'status', text: 'กำลังโหลดแผนที่…' }));
@@ -2706,13 +3508,13 @@
           if (!document.body.contains(box)) return; if (!ok) { plan((lf.reason || 'โหลดแผนที่พื้นหลังไม่สำเร็จ') + ' — แสดงแผนผังตามพิกัดแทน'); return; }
           box.textContent = ''; var div = el('div', { class: 'lf-map dash', 'aria-label': 'แผนที่จุดเกิดอุบัติเหตุตามตัวกรอง' }); box.appendChild(div);
           incMapCtx.map = L.map(div, { scrollWheelZoom: false, zoomSnap: 0.5 }).fitBounds(L.latLngBounds(pts.map(function (p) { return [p.lat, p.lng]; })).pad(0.25), { maxZoom: 17 });
-          incMapCtx.map.attributionControl.setPrefix(false); osmLayer().addTo(incMapCtx.map);
-          incMapCtx.pts = pts; incMapCtx.pick = function (p) { open(p.row); }; incMapCtx.map.on('zoomend', function () { drawMarkersOn(incMapCtx); }); drawMarkersOn(incMapCtx);
+          incMapCtx.map.attributionControl.setPrefix(false); tileWatch(osmLayer(), function (why) { tilesFail(why); incMapCtx.map.remove(); incMapCtx.map = incMapCtx.layer = null; plan(why + ' — แสดงแผนผังตามพิกัดแทน'); }).addTo(incMapCtx.map);
+          incMapCtx.pts = pts; incMapCtx.map.on('zoomend', function () { drawMarkersOn(incMapCtx); }); drawMarkersOn(incMapCtx);
         }, 0); });
       }
       function redraw() { var rows = inRangeRows(); drawKpi(rows); var f = drawList(rows); drawMap(f || []); }
-      var ctl = el('div', { class: 'incb-ctl' }, [dateIn('ตั้งแต่วันที่', st.from, min, max, function (v) { if (v && v <= st.to) { st.from = v; st.autoFrom = v === min; st.page = 0; redraw(); } }), dateIn('ถึงวันที่', st.to, min, max, function (v) { if (v && v >= st.from) { st.to = v; st.autoTo = v === max; st.page = 0; redraw(); } }),
-        el('button', { type: 'button', class: 'btn-ghost', text: 'ทั้งช่วงข้อมูล', onclick: function () { st.from = min; st.to = max; st.autoFrom = st.autoTo = true; st.page = 0; var ins = ctl.querySelectorAll('input[type=date]'); ins[0].value = min; ins[1].value = max; redraw(); } }), el('span', { class: 'src', text: 'มีข้อมูล ' + fdate(min) + ' – ' + fdate(max) + ' · ช่วงวันที่นี้ใช้กับตัวเลข รายการ และแผนที่ของบล็อกนี้' })]);
+      var ctl = el('div', { class: 'incb-ctl' }, [dateIn('ตั้งแต่วันที่', st.from, min, lim, function (v) { if (v && v <= st.to) { st.from = v; st.autoFrom = v === min; st.byLink = false; st.page = 0; redraw(); } }), dateIn('ถึงวันที่', st.to, min, lim, function (v) { if (v && v >= st.from) { st.to = v; st.autoTo = v === max; st.byLink = false; st.page = 0; redraw(); } }),
+        el('button', { type: 'button', class: 'btn-ghost', text: 'ทั้งช่วงข้อมูล', onclick: function () { st.from = min; st.to = max; st.autoFrom = st.autoTo = true; st.byLink = false; st.page = 0; var ins = ctl.querySelectorAll('input[type=date]'); ins[0].value = min; ins[1].value = max; redraw(); } }), el('span', { class: 'src', text: 'มีข้อมูล ' + fdate(min) + ' – ' + fdate(max) + ' · ช่วงวันที่นี้ใช้กับตัวเลข รายการ และแผนที่ของบล็อกนี้' })]);
       host.appendChild(ctl); host.appendChild(kp); host.appendChild(yr); host.appendChild(el('h3', { class: 'incb-h', text: 'รายละเอียดเหตุการณ์' })); host.appendChild(list); host.appendChild(mapBox);
       drawYear(); redraw(); return host;
     })]);
@@ -2720,20 +3522,20 @@
 
   /* ---------- Lost & Found: รายการจริงจาก LF_New (ประเภท กับ สถานะ เป็นตัวกรองคนละตัว) ---------- */
   function lfListSection() {
-    return section('รายการแจ้งของหาย / เก็บของได้', { note: 'ข้อมูลภายใน — แท็บ LF_New' }, [dataView('lostfound', function (all) {
+    return section('รายการแจ้งของหาย / เก็บของได้', { note: 'ข้อมูลภายใน — แท็บ LF_New (ไม่รวมรายการจากแบบฟอร์มเดิม จำนวนจึงอาจน้อยกว่ายอดด้านบน)' }, [dataView('lostfound', function (all) {
       all = all.slice().sort(function (a, b) { return a.at < b.at ? 1 : -1; });
       var days = all.map(function (r) { return r.at.slice(0, 10); }), min = days[days.length - 1] || '', max = days[0] || '';
-      var st = state.lfB || (state.lfB = { type: 'all', status: 'all', from: min, to: max, q: '', page: 0 }); if (!st.from || st.from < min) st.from = min; if (!st.to || st.to > max) st.to = max;
+      var st = state.lfB || (state.lfB = { type: 'all', status: 'all', from: min, to: max, autoFrom: true, autoTo: true, q: '', page: 0 }), lim = listRange(st, min, max);
       var host = el('div'), body = el('div'), bar = el('div', { class: 'lu-bar' });
       var cnt = function (key) { var o = {}; all.forEach(function (r) { var v = r[key] || '(ว่าง)'; o[v] = (o[v] || 0) + 1; }); return o; }, ty = cnt('type'), ss = cnt('status');
       function open(r) { detailDlg((r.type || '') + ' — ' + (r.detail || r.ref), [['เลขอ้างอิง', r.ref], ['ประเภท', r.type], ['สถานะ', r.status || '(ว่าง)'], ['วันที่แจ้ง', fdate(r.at)], ['วันที่เกิดเหตุ', fdate(r.date) + (r.time ? ' ' + r.time : '')], ['รายละเอียด', r.detail], ['สถานที่', r.place],
         ['ผู้แจ้ง', [r.name, r.personType, r.unit].filter(Boolean).join(' · ')], ['เบอร์โทร', r.phone], ['การดำเนินการ', r.action], ['อัปเดตล่าสุด', fdate(r.updatedAt)]], r.images); }
       function draw() {
         var f = all.filter(function (r) { var d = r.at.slice(0, 10); return (st.type === 'all' || r.type === st.type) && (st.status === 'all' || (r.status || '(ว่าง)') === st.status) && d >= st.from && d <= st.to && (!st.q || [r.ref, r.detail, r.place, r.type, r.status].join(' ').toLowerCase().indexOf(st.q) >= 0); });
-        var per = 12, pages = Math.max(1, Math.ceil(f.length / per)); if (st.page >= pages) st.page = pages - 1;
+        var per = 12, pages = Math.max(1, Math.ceil(f.length / per)), byT = countBy(f, function (r) { return r.type || 'ไม่ระบุประเภท'; }); if (st.page >= pages) st.page = pages - 1;
         body.textContent = '';
-        body.appendChild(el('p', { class: 'lu-count', role: 'status', text: num(f.length) + ' รายการ' + (f.length !== all.length ? ' (จากทั้งหมด ' + num(all.length) + ')' : '') + ' · เรียงจากล่าสุด' }));
-        if (!f.length) { body.appendChild(el('div', { class: 'empty', text: 'ไม่พบรายการที่ตรงกับเงื่อนไข' })); return; }
+        body.appendChild(el('p', { class: 'lu-count', role: 'status', text: num(f.length) + ' รายการ' + (f.length !== all.length ? ' (จากทั้งหมด ' + num(all.length) + ')' : '') + (f.length && st.type === 'all' ? ' · ' + Object.keys(byT).sort().map(function (k) { return k + ' ' + num(byT[k]); }).join(' · ') : '') + ' · เรียงจากล่าสุด' }));
+        if (!f.length) { body.appendChild(el('div', { class: 'empty', text: listEmpty(st, all.filter(function (r) { var d = r.at.slice(0, 10); return d >= st.from && d <= st.to; }).length) })); return; }
         body.appendChild(el('div', { class: 'it-grid' }, f.slice(st.page * per, st.page * per + per).map(function (r) { return itemCard({ img: (r.images || [])[0], tag: r.type, title: r.detail || r.ref, sub: [r.place, fdate(r.at)].filter(Boolean).join(' · '), meta: 'สถานะ: ' + (r.status || '(ว่าง)') + ' · ' + r.ref, open: function () { open(r); } }); })));
         var pg = pager(st, pages, draw, host); if (pg) body.appendChild(pg);
       }
@@ -2741,7 +3543,8 @@
       var opt = function (o, all0) { return [['all', all0]].concat(Object.keys(o).sort().map(function (k) { return [k, k + ' (' + num(o[k]) + ')']; })); };
       bar.appendChild(el('label', { class: 'di' }, [el('span', { text: 'ประเภท' }), selectOf('กรองตามประเภท', opt(ty, 'ทุกประเภท'), ty[st.type] ? st.type : 'all', function (v) { st.type = v; st.page = 0; draw(); })]));
       bar.appendChild(el('label', { class: 'di' }, [el('span', { text: 'สถานะ' }), selectOf('กรองตามสถานะ', opt(ss, 'ทุกสถานะ'), ss[st.status] ? st.status : 'all', function (v) { st.status = v; st.page = 0; draw(); })]));
-      bar.appendChild(dateIn('ตั้งแต่', st.from, min, max, function (v) { if (v) { st.from = v; st.page = 0; draw(); } })); bar.appendChild(dateIn('ถึง', st.to, min, max, function (v) { if (v) { st.to = v; st.page = 0; draw(); } })); bar.appendChild(q);
+      bar.appendChild(dateIn('ตั้งแต่', st.from, min, lim, function (v) { if (v) { st.from = v; st.autoFrom = v === min; st.byLink = false; st.page = 0; draw(); } })); bar.appendChild(dateIn('ถึง', st.to, min, lim, function (v) { if (v) { st.to = v; st.autoTo = v === max; st.byLink = false; st.page = 0; draw(); } }));
+      bar.appendChild(el('button', { type: 'button', class: 'btn-ghost', text: 'ทั้งช่วงข้อมูล', onclick: function () { st.from = min; st.to = max; st.autoFrom = st.autoTo = true; st.byLink = false; st.page = 0; var ins = bar.querySelectorAll('input[type=date]'); ins[0].value = min; ins[1].value = max; draw(); } })); bar.appendChild(q);
       host.appendChild(bar); host.appendChild(body); draw(); return host;
     })]);
   }
@@ -2953,14 +3756,15 @@
   function rosterAdminSection() {
     var host = el('div', { class: 'dv' }), data = null;
     var ERR = { conflict: 'มีผู้ดูแลอีกคนแก้ไขไปก่อน — โหลดรายชื่อล่าสุดแล้ว ตรวจและทำรายการอีกครั้ง', forbidden: 'ไม่มีสิทธิ์แก้ไขรายชื่อ', invalid: 'กรอกชื่อ บทบาท และผลัดให้ครบ', 'not-found': 'ไม่พบรายการนี้แล้ว — โหลดรายชื่อล่าสุด', 'no-session': 'หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง' };
-    function load() { host.textContent = ''; host.appendChild(el('div', { class: 'empty', role: 'status', text: 'กำลังโหลดรายชื่อ…' })); apiCall('/roster').then(function (x) { if (x.s === 401) { authLost(); return; } if (x.s !== 200 || !x.j.ok) { host.textContent = ''; host.appendChild(el('div', { class: 'card box dv-err', role: 'alert' }, [el('strong', { text: 'โหลดรายชื่อไม่สำเร็จ' }), el('p', { class: 'src', text: 'รหัสสาเหตุ: ' + (x.j.code || 'http ' + x.s) }), el('button', { type: 'button', class: 'btn sec', text: 'ลองใหม่', onclick: load })])); return; } data = x.j; draw(''); }); }
+    function load() { host.textContent = ''; host.appendChild(el('div', { class: 'empty', role: 'status', text: 'กำลังโหลดรายชื่อ…' })); var gen = authGen; apiCall('/roster').then(function (x) { if (sessLost(x.s, x.j.code, gen)) return; if (x.s !== 200 || !x.j.ok) { host.textContent = ''; host.appendChild(el('div', { class: 'card box dv-err', role: 'alert' }, [el('strong', { text: 'โหลดรายชื่อไม่สำเร็จ' }), el('p', { class: 'src', text: 'รหัสสาเหตุ: ' + (x.j.code || 'http ' + x.s) }), el('button', { type: 'button', class: 'btn sec', text: 'ลองใหม่', onclick: load })])); return; } data = x.j; draw(''); }); }
     function send(body, okMsg) {
-      body.version = data.version;
+      body.version = data.version; var gen = authGen;
       apiCall('/roster', { method: 'POST', body: body }).then(function (x) {
         if (x.s === 200 && x.j.ok) { data = x.j; rosterNames = null; rosterNamesState = 'none'; draw(okMsg); return; }
         if (x.s === 409 && x.j.code === 'duplicate') { if (window.confirm('มีชื่อนี้อยู่แล้วในผลัด ' + x.j.dup.map(function (d) { return d.team + ' (' + d.role + ')'; }).join(', ') + '\nถ้าเป็นคนละคนที่ชื่อเหมือนกัน กด “ตกลง” เพื่อเพิ่มเป็นอีกรายการ')) { body.force = true; send(body, okMsg); } return; }
-        if (x.s === 401) { authLost(); return; }
-        if (x.s === 409) { apiCall('/roster').then(function (y) { if (y.j.ok) data = y.j; draw(ERR.conflict, true); }); return; }
+        if (sessLost(x.s, x.j.code, gen)) return;
+        /* รอบ 15.6: ไม่ได้รับคำตอบตอนบันทึก = ไม่รู้ผล (เดิมแจ้งว่าบันทึกไม่สำเร็จ) → อ่านรายชื่อล่าสุดมาให้ตรวจ ไม่ส่งซ้ำเอง */
+        if (x.s === 409 || x.s === 0) { apiCall('/roster').then(function (y) { if (gen !== authGen) return; if (y.j.ok) data = y.j; draw(x.s ? ERR.conflict : y.j.ok ? 'ไม่ได้รับคำตอบตอนบันทึก — อ่านรายชื่อล่าสุดมาแสดงแล้ว ตรวจก่อนทำรายการอีกครั้ง' : 'ไม่ได้รับคำตอบตอนบันทึก และยังอ่านรายชื่อล่าสุดไม่ได้ จึงยังไม่ทราบว่าบันทึกแล้วหรือไม่', true); }); return; }
         draw(ERR[x.j.code] || 'บันทึกไม่สำเร็จ (รหัสสาเหตุ: ' + (x.j.code || 'http ' + x.s) + ')', true);
       });
     }
@@ -2993,34 +3797,34 @@
   wrapPage('traffic', function (v) { var last = v.lastElementChild; v.insertBefore(incidentBlock(), last && /ระบบ/.test(last.getAttribute('aria-label') || '') ? last : null); });
   wrapPage('lostfound', function (v) { var old = $('lfList'), sec = old && old.closest ? old.closest('section') : null; if (sec) sec.parentNode.replaceChild(lfListSection(), sec); else v.appendChild(lfListSection()); });
   wrapPage('settings', function (v) { v.appendChild(rosterAdminSection()); });
-  wrapPage('dashboard', function (v) { var tr = v.querySelector('section[aria-label="แนวโน้มรายเดือน"]'); v.insertBefore(todayIncidentsSection(), tr || null); });
   /* ================= รอบ 10: สถานะการอ่านข้อมูลสด · นักศึกษา–รถจักรยานยนต์ · แบบสำรวจเรือนไทย ================= */
-  var SRC_NAME = { incidents: 'รายงานเหตุการณ์', gate: 'จำนวนรถเข้า + หมวกนิรภัย', lostfound: 'Lost & Found (LF_New)', lfYear: 'Lost & Found รายการปีปัจจุบัน', areaPhotos: 'ภาพการตรวจพื้นที่ / ช่วยเหลือ',
+  var SRC_NAME = { incidents: 'รายงานเหตุการณ์', gate: 'จำนวนรถเข้า + หมวกนิรภัย', lostfound: 'Lost & Found (LF_New)', lfYear: 'Lost & Found แท็บรายปี พ.ศ. 2569', areaPhotos: 'ภาพการตรวจพื้นที่ / ช่วยเหลือ',
     radio: 'บันทึกรายงานวิทยุสื่อสาร', events: 'กิจกรรมพิเศษ (Sheet1)', gps: 'รายงาน รปภ.ปริญญา GPS (Reports)', studentMoto: 'ทะเบียนนักศึกษา–รถจักรยานยนต์ (Registrations_Motorcycle)', ruenthai: 'แบบสำรวจลานจอดเรือนไทย (RuenThai_Survey)' };
   var SRC_WHY = { 'relay-not-configured': 'ไฟล์ต้นทางเป็นส่วนตัว — ยังไม่ได้เปิดตัวกลางอ่านข้อมูลของเจ้าของไฟล์ (Apps Script)', 'source-private': 'ไฟล์ต้นทางเป็นส่วนตัว (ไม่ได้แชร์ลิงก์)',
     'relay-login-required': 'ตัวกลางยังไม่ได้ Deploy ให้ “Anyone” เรียกได้', 'relay-forbidden': 'ค่าลับของตัวกลางไม่ตรง — ต้องลงทะเบียนตัวกลางใหม่', 'relay-schema': 'หัวคอลัมน์ต้นทางเปลี่ยน (ตัวกลางไม่พบคอลัมน์ที่ใช้)',
-    'source-schema': 'หัวคอลัมน์ต้นทางเปลี่ยน', 'relay-timeout': 'ตัวกลางตอบช้าเกินไป', 'relay-unreachable': 'ติดต่อตัวกลางไม่ได้ชั่วคราว', 'source-unreachable': 'ติดต่อต้นทางไม่ได้ชั่วคราว', 'source-error': 'ต้นทางตอบผิดรูปแบบ',
+    'source-schema': 'หัวคอลัมน์ต้นทางเปลี่ยน', 'source-empty': 'แท็บรายปีของต้นทางว่าง', 'relay-timeout': 'ตัวกลางตอบช้าเกินไป', 'relay-unreachable': 'ติดต่อตัวกลางไม่ได้ชั่วคราว', 'source-unreachable': 'ติดต่อต้นทางไม่ได้ชั่วคราว', 'source-error': 'ต้นทางตอบผิดรูปแบบ',
     'relay-internal': 'ตัวกลางทำงานผิดพลาด', 'relay-error': 'ตัวกลางตอบผิดรูปแบบ', 'source-not-configured': 'ยังไม่ได้ตั้ง ID ของแหล่งข้อมูล',
     'relay-not-deployed': 'ไม่พบ Web app ของตัวกลาง (ถูกลบหรือ URL ผิด)', 'outdated': 'ตัวกลาง Deploy เป็นโค้ดรุ่นเก่า — ต้อง Deploy เป็น New version', 'relay-not-allowed': 'ตัวกลางไม่อนุญาตไฟล์นี้ (อยู่นอกโฟลเดอร์ที่กำหนด)',
-    'relay-unknown-source': 'ตัวกลางอ่านไฟล์ของเจ้าของยังเป็นรุ่นเดิม — ต้องอัปเดตตัวกลางเป็นรุ่น r14 จึงอ่านข้อมูลนี้ได้', internal: 'ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง', 'auth-unavailable': 'ตรวจสิทธิ์เข้าใช้ไม่สำเร็จชั่วคราว', 'source-timeout': 'ต้นทางตอบช้าเกินกำหนด', 'http 0': 'เชื่อมต่อบริการไม่สำเร็จ (ไม่ได้รับคำตอบจากเซิร์ฟเวอร์)', 'relay-source-forbidden': 'บัญชีที่ติดตั้งตัวกลางเปิด Sheet นี้ไม่ได้', 'relay-source-error': 'ตัวกลางอ่าน Sheet ไม่สำเร็จ', 'relay-not-found': 'ตัวกลางไม่พบไฟล์/แท็บ', 'skipped': 'ไม่มีภาพตัวอย่างให้ตรวจ' };
+    'relay-unknown-source': 'ตัวกลางอ่านไฟล์ของเจ้าของยังเป็นรุ่นเดิม — ต้องอัปเดตตัวกลางเป็นรุ่น r14 จึงอ่านข้อมูลนี้ได้', timeout: 'บริการไม่ตอบภายใน ' + LIMIT.data / 1000 + ' วินาที', internal: 'ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง', 'auth-unavailable': 'ตรวจสิทธิ์เข้าใช้ไม่สำเร็จชั่วคราว', 'source-timeout': 'ต้นทางตอบช้าเกินกำหนด', 'http 0': 'เชื่อมต่อบริการไม่สำเร็จ (ไม่ได้รับคำตอบจากเซิร์ฟเวอร์)', 'relay-source-forbidden': 'บัญชีที่ติดตั้งตัวกลางเปิด Sheet นี้ไม่ได้', 'relay-source-error': 'ตัวกลางอ่าน Sheet ไม่สำเร็จ', 'relay-not-found': 'ตัวกลางไม่พบไฟล์/แท็บ', 'skipped': 'ไม่มีภาพตัวอย่างให้ตรวจ' };
+  function srcName(k) { var y = /^lfYear(\d{4})$/.exec(k); return SRC_NAME[k] || (y ? 'Lost & Found แท็บรายปี พ.ศ. ' + y[1] : k); }      /* รอบ 15.3: แท็บรายปีที่เชื่อมเพิ่ม (LF_YEARS ของบริการ) มีชื่อเอง */
   function srcWhy(code) { return SRC_WHY[code] || (/^http \d+$/.test(code || '') ? 'บริการตอบผิดพลาด (' + code.toUpperCase() + ')' : 'อ่านไม่สำเร็จ (' + code + ')'); }
   function liveSourcesSection() {
     var host = el('div', {}, []);
     function load(deep) {
     host.textContent = ''; host.appendChild(el('p', { class: 'src', role: 'status', text: deep ? 'กำลังตรวจตัวกลางแบบลึก (เรียก /exec · อ่าน 2 ตาราง · อ่านภาพตัวอย่าง) — ใช้เวลาประมาณ 10 วินาที…' : 'กำลังตรวจการอ่านแต่ละแหล่ง…' }));
-    apiCall('/sources' + (deep ? '?deep=1' : '')).then(function (x) {
+    var gen = authGen; apiCall('/sources' + (deep ? '?deep=1' : ''), { ms: deep ? 120e3 : LIMIT.data }).then(function (x) {      /* ตรวจแบบลึก: บริการเรียกตัวกลางทีละขั้น รวมกันนานกว่าคำขอปกติได้ */
       host.textContent = '';
-      if (x.s === 401) { authLost(); return; }
+      if (sessLost(x.s, x.j.code, gen)) return;
       if (x.s !== 200 || !x.j || !x.j.ok) { host.appendChild(el('div', { class: 'empty', role: 'alert' }, ['ตรวจสถานะไม่สำเร็จ (' + ((x.j && x.j.code) || 'HTTP ' + x.s) + ') ', el('button', { type: 'button', class: 'btn-ghost', text: 'ลองใหม่', onclick: function () { route(true); } })])); return; }
       var S = x.j.sources, ST = { ok: ['s-connected', 'อ่านสำเร็จ'], empty: ['s-warn', 'อ่านสำเร็จแต่ไม่มีรายการ'], error: ['s-off', 'อ่านไม่สำเร็จ'] };
       host.appendChild(table(['ชุดข้อมูล', 'ผล', 'ช่องทาง', 'อ่านสำเร็จเมื่อ / สาเหตุ'], Object.keys(S).map(function (k) { var o = S[k], st = ST[o.state] || ['s-off', o.state];
-        return [SRC_NAME[k] || k, el('span', { class: 'pill ' + st[0], text: st[1] + (o.rows != null && o.state === 'ok' ? ' · ' + num(o.rows) + ' แถว' : '') }), o.via === 'relay' ? 'ตัวกลางของเจ้าของไฟล์' : 'ลิงก์แชร์ของ Sheet',
+        return [srcName(k), el('span', { class: 'pill ' + st[0], text: st[1] + (o.rows != null && o.state === 'ok' ? ' · ' + num(o.rows) + ' แถว' : '') }), o.via === 'relay' ? 'ตัวกลางของเจ้าของไฟล์' : 'ลิงก์แชร์ของ Sheet',
           o.state === 'error' ? srcWhy(o.code) : fdate(o.readAt) + ' (เวลาไทย)']; }), {}));
       var R = x.j.relay || {}, ck = R.check || {}, okp = function (c) { return c === 'ok' || /^ok:/.test(String(c)); }, cell = function (c, okText) { return el('span', { class: 'pill ' + (okp(c) ? 's-connected' : c === 'skipped' ? 's-warn' : 's-off'), text: okp(c) ? okText : srcWhy(c) }); };
       var rows = [['ตั้งค่าในระบบ', el('span', { class: 'pill ' + (R.configured ? 's-connected' : 's-off'), text: R.configured ? 'ตั้งค่าแล้ว' : R.pending ? 'ลงทะเบียนแล้ว รอตรวจ /exec ผ่าน' : R.enrollOpen ? 'ยังไม่ติดตั้ง (เปิดรับลงทะเบียน)' : 'ยังไม่ติดตั้ง' })]];
       var ld = ck.shallow ? ck.lastDeep : null;
       if (R.configured) { rows.push(['ตัวกลางตอบ' + (ck.shallow ? '' : ' (รุ่นโค้ด)'), cell(ck.ping, ck.shallow ? 'ตอบได้ (จากการอ่านตารางล่าสุด)' : 'ตอบได้ · รุ่น ' + (ck.version || '-'))]);
-        Object.keys(ck.tables || {}).forEach(function (k) { var t = ck.tables[k]; rows.push(['อ่านตาราง ' + (SRC_NAME[k] || k), cell(t, 'อ่านได้ · ' + num(+String(t).slice(3)) + ' แถว')]); });
+        Object.keys(ck.tables || {}).forEach(function (k) { var t = ck.tables[k]; rows.push(['อ่านตาราง ' + (srcName(k)), cell(t, 'อ่านได้ · ' + num(+String(t).slice(3)) + ' แถว')]); });
         rows.push(['อ่านภาพ GPS ที่อนุญาต (ตัวอย่าง 1 ภาพ)', ck.shallow ? el('span', { class: 'pill ' + (ld ? (ld.image === 'ok' ? 's-connected' : 's-off') : 's-warn'), text: ld ? (ld.image === 'ok' ? 'อ่านได้' : srcWhy(ld.image)) + ' · ตรวจลึกล่าสุด ' + fdate(ld.at) + (ld.version ? ' · รุ่น ' + ld.version : '') : 'ยังไม่ได้ตรวจในรอบนี้ — กด “ตรวจตัวกลางแบบลึก”' }) : cell(ck.image, 'อ่านได้')]); }
       host.appendChild(el('h3', { class: 'h-sub', text: 'ตัวกลางอ่านไฟล์ส่วนตัว (HubRelay)' }));
       host.appendChild(table(['ขั้นตรวจ', 'ผล'], rows, {}));
@@ -3029,26 +3833,27 @@
     });
     }
     load(false);
-    return section('อ่านข้อมูลสดจากต้นทาง', { note: 'ผลจริงของบริการภายใน ณ เวลาที่เปิดหน้านี้ (แยกจากไฟล์สรุปด้านล่าง)' }, [host]);
+    return section('สถานะการอ่านข้อมูลจากต้นทาง', { note: 'ผลจริงของบริการภายใน ณ เวลาที่เปิดหน้านี้ (แยกจากไฟล์สรุปด้านล่าง)' }, [host]);
   }
   wrapPage('settings', function (v) { var old = v.querySelector('section[aria-label="สถานะข้อมูลและเวลาอัปเดต"]'); v.insertBefore(liveSourcesSection(), old || null); });
 
   /* ข้อมูลสดจาก /api/stats ที่เพิ่มในรอบนี้ — ใส่ลงข้อมูลที่หน้าเดิมใช้ (ไม่สร้างตัวเลขคงที่แทน null) */
   function applyLive10(j) {
+    liveBase();
     var vr = mod('vehicleRegistration'), X = DATA.extra || (DATA.extra = {}), e = j.errors || {};
     if (vr) { if (j.studentMoto) { vr.rows['นักศึกษา – รถจักรยานยนต์'] = j.studentMoto.registrations; vr.studentMoto = j.studentMoto; vr.studentMotoErr = null; } else if (e.studentMoto) vr.studentMotoErr = e.studentMoto; }
     if (j.ruenthai) { var r = j.ruenthai, rs = X.ruenthaiSurvey || (X.ruenthaiSurvey = {}); rs.total = r.surveys; rs.daily = r.daily.map(function (d) { return { date: d.date, count: d.count }; }); rs.from = r.range.from; rs.updated = r.lastEntry; rs.checkedAt = r.checkedAt; rs.live = r; rs.liveErr = null; }
     else if (e.ruenthai && X.ruenthaiSurvey) X.ruenthaiSurvey.liveErr = e.ruenthai;
   }
   /* แพตช์ 19 พ.ย.: กราฟยานพาหนะรวมยอดไฟล์สรุป (ณ วันที่ไฟล์) กับ นศ.–จยย. ที่อ่านสด → บอกเวลาอ่านของแถวที่อ่านสดแยก */
-  function vrMotoNote(vr) { var m = vr && vr.studentMoto; return m ? ' · นักศึกษา–จยย. อ่านสด ' + dLabel(m.checkedAt) + (vr.studentMotoErr ? ' (รอบล่าสุดอ่านไม่สำเร็จ)' : '') : ''; }
-  function studentMotoNa() { var vr = mod('vehicleRegistration'); return vr && vr.studentMotoErr ? srcWhy(vr.studentMotoErr) : AUTH.on && !AUTH.user ? 'แสดงหลังเข้าสู่ระบบ' : 'กำลังอ่านข้อมูลสด'; }
+  function vrMotoNote(vr) { var m = vr && vr.studentMoto; return m ? ' · นักศึกษา–จยย. อ่านเมื่อ ' + dLabel(m.checkedAt) + (vr.studentMotoErr ? ' (รอบล่าสุดอ่านไม่สำเร็จ)' : '') : ''; }
+  function studentMotoNa() { var vr = mod('vehicleRegistration'); return vr && vr.studentMotoErr ? srcWhy(vr.studentMotoErr) : AUTH.on && !AUTH.user ? 'แสดงหลังเข้าสู่ระบบ' : 'กำลังอ่านข้อมูลจากต้นทาง'; }
   function studentMotoSection() {
     var vr = mod('vehicleRegistration'), m = vr && vr.studentMoto;
     if (!m) return vr && vr.studentMotoErr ? section('นักศึกษา – รถจักรยานยนต์', { note: 'Registrations_Motorcycle' }, [el('div', { class: 'empty', role: 'status', text: srcWhy(vr.studentMotoErr) })])
-      : AUTH.on && AUTH.user ? section('นักศึกษา – รถจักรยานยนต์', { note: 'กำลังอ่านข้อมูลสดผ่านตัวกลางของเจ้าของไฟล์…' }, [el('div', { class: 'kpis skel-kpis', role: 'status', 'aria-label': 'กำลังโหลด' }, [0, 1, 2, 3].map(function () { return el('div', { class: 'kpi skel' }); }))]) : null;   /* รอบ 12: ที่ว่างขนาดใกล้ของจริงระหว่างรอ (ไม่ใช่ตัวเลข) */
+      : AUTH.on && AUTH.user ? section('นักศึกษา – รถจักรยานยนต์', { note: 'กำลังอ่านข้อมูลผ่านตัวกลางของเจ้าของไฟล์…' }, [el('div', { class: 'kpis skel-kpis', role: 'status', 'aria-label': 'กำลังโหลด' }, [0, 1, 2, 3].map(function () { return el('div', { class: 'kpi skel' }); }))]) : null;   /* รอบ 12: ที่ว่างขนาดใกล้ของจริงระหว่างรอ (ไม่ใช่ตัวเลข) */
     var hb = function (o, unit) { var ks = Object.keys(o), mx = Math.max.apply(null, ks.map(function (k) { return o[k]; }).concat([1])); return hbars(ks.sort(function (a, b) { return o[b] - o[a]; }).map(function (k) { return { label: k, value: o[k] }; }), mx, { unit: unit || 'รายการ' }); };
-    var motoNote = function () { var m2 = (mod('vehicleRegistration') || {}).studentMoto; return m2 ? 'อ่านสดเมื่อ ' + fdate(m2.checkedAt) + ' · ' + fdate(m2.range.from) + ' – ' + fdate(m2.range.to) : null; };
+    var motoNote = function () { var m2 = (mod('vehicleRegistration') || {}).studentMoto; return m2 ? 'ระบบอ่านเมื่อ ' + fdate(m2.checkedAt) + ' · ' + fdate(m2.range.from) + ' – ' + fdate(m2.range.to) : null; };
     return liveText(section('นักศึกษา – รถจักรยานยนต์', { note: motoNote() }, [
       kpiGrid([{ icon: 'file', label: 'รายการลงทะเบียน', value: num(m.registrations), unit: 'รายการ', sub: '1 RefCode = 1 รายการ' + (m.duplicateRefs ? ' · RefCode ซ้ำ ' + num(m.duplicateRefs) + ' แถว (นับครั้งเดียว)' : ''), color: C.c1 },
         { icon: 'car', label: 'จำนวนรถตามที่กรอก', value: num(m.vehiclesDeclared), unit: 'คัน', sub: 'ช่อง “จำนวนรถ”' + (m.rowsNoCount ? ' · ไม่ได้กรอก ' + num(m.rowsNoCount) + ' รายการ' : ''), color: C.c3 },
@@ -3061,7 +3866,7 @@
 
   /* เรือนไทย: ภาพรวมจากสรุปสด + รายการหลัง Login (ไม่มีชื่อ เบอร์ อีเมล ทะเบียน Token) กรองช่วงวันที่ กลุ่ม สถานะ LPR ค้นหา แบ่งหน้า */
   function ruenthaiLiveSection() {
-    return section('แบบสำรวจลานจอดรถเรือนไทย — ข้อมูลสด', { note: 'แท็บ RuenThai_Survey · อ่านผ่านตัวกลางของเจ้าของไฟล์' }, [dataView('ruenthai', function (all, d) {
+    return section('แบบสำรวจลานจอดรถเรือนไทย — อ่านจากต้นทาง', { note: 'แท็บ RuenThai_Survey · อ่านผ่านตัวกลางของเจ้าของไฟล์' }, [dataView('ruenthai', function (all, d) {
       var host = el('div'), seen = {}, dup = 0, rows = [];
       all.forEach(function (r) { if (!r.ref) return; if (seen[r.ref]) { dup++; return; } seen[r.ref] = 1; rows.push(r); });
       if (!rows.length) { host.appendChild(el('div', { class: 'empty', role: 'status', text: 'อ่านแหล่งข้อมูลสำเร็จ แต่ยังไม่มีแบบสำรวจ' })); return host; }
@@ -3115,14 +3920,18 @@
    * ถ้าแหล่งอ่านต่างเวลากัน แสดงเป็นช่วงและบอกว่าต่างเวลา (ไม่ยุบเป็นเวลาเดียว) */
   var LIVE_CORE_PARTS = ['incidents', 'lostfound', 'lostfoundYear', 'gate'];
   /* รอบ 14: สถานะความสดของแหล่งเดียว (ใช้ใต้ KPI) — สด / ผลสำเร็จล่าสุด / ไฟล์สรุปที่ยังยืนยันยอดปัจจุบันไม่ได้ · อัปเดตเฉพาะจุดตามรอบอ่าน */
+  function srcDataTo(k) {      /* วันที่ล่าสุดของข้อมูลในแหล่งนั้น (ไม่ใช่เวลาที่ระบบอ่าน) */
+    var y = mod('lostfound'), d = k === 'incidents' ? (extra('incidentsDaily') || {}).lastEntry : k === 'gate' ? ((mod('gate') || {}).range || {}).to : k === 'lostfound' ? (extra('lostfoundDaily') || {}).lastEntry : k === 'lostfoundYear' ? (y && y.daily && y.daily.length ? y.daily[y.daily.length - 1].date : (extra('lostfoundDaily') || {}).lastEntry) : k === 'cctv' ? (mod('cctv') || {}).updated : '';
+    return d ? String(d).slice(0, 10) : '';
+  }
   function srcStateTxt(k) {
-    var r = live.readAt[k], st = live.stale[k], e = live.errors && (live.errors[k] || live.errors.all), snap = live.snapInc && k === 'incidents' ? live.snapInc.updated : (mod(k) || {}).updated;
+    var r = live.readAt[k], st = live.stale[k], e = live.errors && (live.errors[k] || live.errors.all), snap = live.snapInc && k === 'incidents' ? live.snapInc.updated : k === 'gate' ? ((mod('gate') || {}).range || {}).to : k === 'lostfoundYear' ? (mod('lostfound') || {}).updated : (mod(k) || {}).updated;      /* รอบ 15: รถเข้าใช้วันที่ของข้อมูล ไม่ใช่เวลาที่บันทึกเข้าระบบ */
     if (!AUTH.on || !AUTH.user) return 'สถิติรวมจากไฟล์สรุป (ข้อมูลถึง ' + dLabel(snap) + ')';
-    if (r) return 'ข้อมูลสด · อ่านจากต้นทางเมื่อ ' + dLabel(r);
+    if (r) { var dt = srcDataTo(k); return 'ระบบอ่านข้อมูลเมื่อ ' + dLabel(r) + (dt ? ' · ข้อมูลล่าสุดถึง ' + dLabel(dt) : ''); }
     if (st) return 'ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ ' + dLabel(st.at) + ' · รอบล่าสุดอ่านไม่สำเร็จ (' + srcWhy(st.error) + ') — ระบบจะลองใหม่อัตโนมัติ';
     if (e && live.lastOk[k]) return 'ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ ' + dLabel(live.lastOk[k]) + ' · รอบล่าสุดอัปเดตไม่สำเร็จ (' + srcWhy(e) + ') — ระบบจะลองใหม่อัตโนมัติ';      /* รอบ 14.1: ข้อมูลที่แสดงอยู่มาจากรอบก่อน ไม่ใช่ไฟล์สรุป */
     if (e) return 'แสดงไฟล์สรุป (ข้อมูลถึง ' + dLabel(snap) + ') — ยังยืนยันยอดปัจจุบันไม่ได้ (' + srcWhy(e) + ')';
-    return 'ไฟล์สรุป (ข้อมูลถึง ' + dLabel(snap) + ') · กำลังอ่านข้อมูลสด…';
+    return 'ไฟล์สรุป (ข้อมูลถึง ' + dLabel(snap) + ') · กำลังอ่านข้อมูลจากต้นทาง…';
   }
   function srcStateNode(k) {
     var p = el('p', { class: 'src-state', role: 'status', text: srcStateTxt(k) }); p.classList.add('live-ts'); p.__ts = function () { return srcStateTxt(k); };
@@ -3139,7 +3948,7 @@
     if (old.length || none.length) { var all = fresh.concat(old).sort();
       return 'ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ ' + (all[0] === all[all.length - 1] ? dLabel(all[0]) : dLabel(all[0]) + ' – ' + dLabel(all[all.length - 1])) + ' · รอบล่าสุดอัปเดตไม่สำเร็จ ' + (old.length + none.length) + ' รายการ'; }
     fresh.sort();
-    return fresh[0] === fresh[fresh.length - 1] ? 'ข้อมูลสดอ่านจากต้นทางเมื่อ ' + dLabel(fresh[0]) : 'ข้อมูลสดอ่านจากต้นทาง ' + dLabel(fresh[0]) + ' – ' + dLabel(fresh[fresh.length - 1]) + ' (แต่ละแหล่งอ่านต่างเวลา)';
+    return fresh[0] === fresh[fresh.length - 1] ? 'ระบบอ่านข้อมูลเมื่อ ' + dLabel(fresh[0]) : 'ระบบอ่านข้อมูล ' + dLabel(fresh[0]) + ' – ' + dLabel(fresh[fresh.length - 1]) + ' (แต่ละแหล่งอ่านต่างเวลา)';
   }
   function liveReadTitle() {
     var N = { incidents: 'เหตุการณ์', lostfound: 'L&F รายวัน', lostfoundYear: 'L&F รายปี/สถานะ', gate: 'รถเข้า', studentMoto: 'นักศึกษา–จยย.', ruenthai: 'เรือนไทย' };
@@ -3155,7 +3964,7 @@
   function liveBlock(node, build, data) { node.classList.add('live-blk'); node.__blk = build; node.__key = blkKey(data); return node; }
   function blkKey(d) { try { return JSON.stringify(d); } catch (e) { return String(Math.random()); } }
   function liveStampsUpdate() {                  /* อัปเดตป้ายเวลาโดยไม่วาดหน้าใหม่ (เวลาอ่านเปลี่ยนแต่ข้อมูลไม่เปลี่ยน) */
-    renderStamp(); var c = document.querySelector('.dash-chk'); if (c) { c.textContent = dashChkText(); c.title = liveReadTitle(); }
+    renderStamp(); if (state.curPage === 'dashboard') xPaint(); else linkPaint();
     [].forEach.call(document.querySelectorAll('#view .live-ts'), function (n) { var t = n.__ts && n.__ts(); if (t != null && n.textContent !== t) n.textContent = t; });
     [].forEach.call(document.querySelectorAll('#view .src-retry'), function (b) { b.hidden = !live.errors; });
     [].forEach.call(document.querySelectorAll('#view .live-blk'), function (n) {
@@ -3171,28 +3980,24 @@
     var rt = AUTH.on && AUTH.user ? liveReadText() : '';
     if (rt) {        /* แยกความหมาย: เวลาที่อ่านข้อมูลสดสำเร็จ (เหตุการณ์/L&F/รถเข้า) ≠ เวลาสร้างไฟล์สรุปของหมวดอื่น */
       s.appendChild(el('b', { text: rt })); s.appendChild(el('br'));
-      s.appendChild(document.createTextNode('เหตุการณ์ · L&F · รถเข้า' + (live.aw && live.aw.readAt && !live.aw.err ? ' · Anywheel (เวลาอ่านแสดงในส่วน Anywheel)' : '') + ' · หมวดอื่นจากไฟล์สรุป ' + dShort(g.slice(0, 10)) + ' ' + g.slice(11, 16) + ' น.'));
-      s.title = liveReadTitle() + ' · ข้อมูลสด: ' + (live.ok || []).join(', ') + ' · ไฟล์สรุป (snapshot) สร้างเมื่อ ' + dLabel(g.slice(0, 10) + ' ' + g.slice(11, 16)) + ' · วันที่ข้อมูลล่าสุดของแต่ละเรื่องดูที่ป้ายบนการ์ด';
+      s.appendChild(document.createTextNode('เหตุการณ์ · L&F · รถเข้า' + (live.cc && live.cc.readAt && !live.cc.err ? ' · CCTV' : '') + (live.aw && live.aw.readAt && !live.aw.err ? ' · Anywheel (เวลาอ่านแสดงในส่วน Anywheel)' : '') + ' · หมวดอื่นจากไฟล์สรุป ' + dShort(g.slice(0, 10)) + ' ' + g.slice(11, 16) + ' น.'));
+      s.title = liveReadTitle() + ' · แหล่งที่อ่านรอบนี้: ' + (live.ok || []).join(', ') + ' · ไฟล์สรุป (snapshot) สร้างเมื่อ ' + dLabel(g.slice(0, 10) + ' ' + g.slice(11, 16)) + ' · วันที่ข้อมูลล่าสุดของแต่ละเรื่องดูที่ป้ายบนการ์ด';
       return;
     }
     s.appendChild(el('b', { text: 'ตรวจข้อมูลล่าสุด ' + dLabel(g.slice(0, 10) + ' ' + g.slice(11, 16)) })); s.appendChild(el('br'));
-    s.appendChild(document.createTextNode(liveMode ? 'อ่านสดจาก Stats API (ยอดรวม)' : 'ไฟล์สถิติรวม · เวลาไทย'));
+    s.appendChild(document.createTextNode(liveMode ? 'อ่านจาก Stats API (ยอดรวม)' : 'ไฟล์สถิติรวม · เวลาไทย'));
   }
   function collectMonths() {
     var set = {}; ['incidents', 'gate', 'lostfound', 'cctv'].forEach(function (k) { ((mod(k) || {}).monthly || []).forEach(function (r) { set[r.month] = 1; }); });
+    var own = state.curPage === 'dashboard' && state.period === 'custom' && state.ownRange;      /* รอบ 15.4: ช่วงที่ผู้ใช้เลือกเองหรือมากับลิงก์ ไม่ถือว่าเป็นช่วงเริ่มต้น แม้บังเอิญเท่ากับทุกเดือนในไฟล์สรุป */
     var old = MONTHS || [], wasDefault = !state.from || !state.to || (state.from === old[0] && state.to === old[old.length - 1]);
     MONTHS = Object.keys(set).sort();
     /* รอบ 14.5: ข้อมูลสดมาใหม่ (เช่น CCTV มีเดือนใหม่) ไม่ล้างช่วงที่ผู้ใช้เลือกเอง — ขยายช่วงอัตโนมัติเฉพาะเมื่อยังใช้ช่วงเริ่มต้น (ทั้งหมด) */
-    if (wasDefault || MONTHS.indexOf(state.from) < 0 || MONTHS.indexOf(state.to) < 0) { state.from = MONTHS[0]; state.to = MONTHS[MONTHS.length - 1]; }
+    if (!own && (wasDefault || MONTHS.indexOf(state.from) < 0 || MONTHS.indexOf(state.to) < 0)) { state.from = MONTHS[0]; state.to = MONTHS[MONTHS.length - 1]; }
+    if (state.want) wantApply();
   }
   setupShell();
-  load().then(function (d) {
-    DATA = d; DATA.systems.categories.forEach(function (c) { c.systems.forEach(function (s) { SYS[s.id] = s; }); });
-    collectMonths(); renderStamp(); authStart(function () { setupChat(); route(true); });
-    window.addEventListener('hashchange', function () { route(false); });
-    window.__hub = { rerender: function () { route(true); }, obs: function () { return liveObs.length; }, renders: function () { return routeN; }, live: function () { liveRefresh(); }, bars: bars };      /* ใช้ตรวจการทำงาน (วาดซ้ำ/จำนวนตัวสังเกตที่ยังผูกอยู่) — ไม่มีข้อมูล */
-  }).catch(function (e) {
-    $('stamp').textContent = 'โหลดข้อมูลไม่สำเร็จ';
-    showBanner('ยังเชื่อมต่อไฟล์สถิติรวมไม่ได้: ' + e.message + ' — หน้านี้จะไม่แสดงตัวเลขใด ๆ จนกว่าจะโหลดข้อมูลจริงได้');
-  });
+  if (AUTH.on) bootMe(); else BOOT.end();
+  bootFiles();
+  BOOT.up();      /* ถึงบรรทัดนี้ = ไฟล์หลักครบและเริ่มทำงานแล้ว ตัวเฝ้าใน index.html หยุดได้ */
 })();

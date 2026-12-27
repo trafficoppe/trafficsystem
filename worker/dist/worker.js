@@ -1,4 +1,640 @@
+// ../assets/metrics.js
+(function(root) {
+  "use strict";
+  var TH2 = ["\u0E21.\u0E04.", "\u0E01.\u0E1E.", "\u0E21\u0E35.\u0E04.", "\u0E40\u0E21.\u0E22.", "\u0E1E.\u0E04.", "\u0E21\u0E34.\u0E22.", "\u0E01.\u0E04.", "\u0E2A.\u0E04.", "\u0E01.\u0E22.", "\u0E15.\u0E04.", "\u0E1E.\u0E22.", "\u0E18.\u0E04."];
+  function p22(n2) {
+    return (n2 < 10 ? "0" : "") + n2;
+  }
+  var NF = {};
+  function nf(a, b) {
+    var k = a + "_" + b;
+    return NF[k] || (NF[k] = new Intl.NumberFormat("en-US", { minimumFractionDigits: a, maximumFractionDigits: b }));
+  }
+  function fmt(v, d) {
+    return nf(0, d || 0).format(Number(v || 0));
+  }
+  function dec(v, d) {
+    return nf(d, d).format(Number(v || 0));
+  }
+  function rnd(x, d) {
+    return Math.round(Math.abs(x) * Math.pow(10, d)) * (x < 0 ? -1 : 1);
+  }
+  function places(a, b) {
+    var x = a - b, top = Math.abs(x) >= 10 ? 1 : 2;
+    if (!x) return 0;
+    for (var d = 0; d < top; d++) if (rnd(x, d) && rnd(a, d) - rnd(b, d) === rnd(x, d)) return d;
+    return top;
+  }
+  function avgTxt(v) {
+    return v == null ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : v > 0 && v < 0.05 ? "\u0E19\u0E49\u0E2D\u0E22\u0E01\u0E27\u0E48\u0E32 0.1" : v < 10 && v % 1 ? dec(v, 1) : fmt(v);
+  }
+  function monthEnd(ym) {
+    return new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+  }
+  function shiftYM(ym, n2) {
+    var i = +ym.slice(0, 4) * 12 + (+ym.slice(5, 7) - 1) + n2;
+    return Math.floor(i / 12) + "-" + p22(i % 12 + 1);
+  }
+  function addDays(d, n2) {
+    return new Date(Date.parse(d + "T00:00:00Z") + n2 * 864e5).toISOString().slice(0, 10);
+  }
+  function dayDiff(a, b) {
+    return Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1;
+  }
+  function shiftDay(d, n2) {
+    var ym = shiftYM(d.slice(0, 7), n2), e = monthEnd(ym), k = +d.slice(8, 10);
+    return ym + "-" + p22(k === monthEnd(d.slice(0, 7)) ? e : Math.min(k, e));
+  }
+  function isWeekend(d) {
+    var w = (/* @__PURE__ */ new Date(d + "T00:00:00Z")).getUTCDay();
+    return w === 0 || w === 6;
+  }
+  function mTh2(m) {
+    return TH2[+m.slice(5, 7) - 1] + " " + (+m.slice(0, 4) + 543);
+  }
+  function dTh2(d) {
+    return +d.slice(8, 10) + " " + mTh2(d);
+  }
+  function rangeTh(a, b, noYear) {
+    var y = function(d) {
+      return noYear ? "" : " " + (+d.slice(0, 4) + 543);
+    }, m = function(d) {
+      return TH2[+d.slice(5, 7) - 1];
+    };
+    if (a === b) return +a.slice(8) + " " + m(a) + y(a);
+    if (a.slice(0, 7) === b.slice(0, 7)) return +a.slice(8) + "\u2013" + +b.slice(8) + " " + m(b) + y(b);
+    return +a.slice(8) + " " + m(a) + (a.slice(0, 4) === b.slice(0, 4) ? "" : y(a)) + " \u2013 " + +b.slice(8) + " " + m(b) + y(b);
+  }
+  function dayList(list, max) {
+    var by = {}, out = [];
+    list.forEach(function(d) {
+      (by[d.slice(0, 7)] = by[d.slice(0, 7)] || []).push(+d.slice(8, 10));
+    });
+    Object.keys(by).sort().forEach(function(m) {
+      var r = [], s = null, p = null;
+      by[m].concat([null]).forEach(function(n2) {
+        if (p != null && n2 === p + 1) {
+          p = n2;
+          return;
+        }
+        if (s != null) r.push(s === p ? String(s) : s + "\u2013" + p);
+        s = p = n2;
+      });
+      out.push(r.join(", ") + " " + TH2[+m.slice(5) - 1]);
+    });
+    return max && out.length > max ? out.slice(0, max).join(" \xB7 ") + " \u0E41\u0E25\u0E30\u0E2D\u0E35\u0E01 " + (out.length - max) + " \u0E40\u0E14\u0E37\u0E2D\u0E19" : out.join(" \xB7 ");
+  }
+  function isEOM(d) {
+    return +d.slice(8, 10) === monthEnd(d.slice(0, 7));
+  }
+  function wholeMonths(a, b) {
+    return a.slice(8, 10) === "01" && isEOM(b);
+  }
+  function base(from, to, n2, readDay) {
+    var cut2 = addDays(readDay, -1);
+    if (to < cut2) cut2 = to;
+    if (!n2 || cut2 < from) return null;
+    var pa = shiftDay(from, -n2), L = Math.min(dayDiff(from, cut2), dayDiff(pa, addDays(from, -1)));
+    return { a: from, b: addDays(from, L - 1), pa, pb: addDays(pa, L - 1) };
+  }
+  function baseFull(from, to, n2, readDay) {
+    return n2 && wholeMonths(from, to) && to < readDay ? { a: from, b: to, pa: shiftDay(from, -n2), pb: shiftDay(to, -n2) } : null;
+  }
+  function sign(x) {
+    return x > 0 ? 1 : x < 0 ? -1 : 0;
+  }
+  function pctOf(cur, prev) {
+    var p = prev > 0 ? (cur - prev) / prev * 100 : null;
+    return p == null || p > 100 ? null : p;
+  }
+  function cmpCount(o) {
+    var r = { state: "ok", cur: o.cur, prev: o.prev, diff: o.cur - o.prev, pct: pctOf(o.cur, o.prev), days: o.days, prevDays: o.prevDays, full: !!o.full, code: "", why: "" };
+    if (o.days && o.prevDays && o.days !== o.prevDays) {
+      var flip = r.diff && sign(o.cur / o.days - o.prev / o.prevDays) !== sign(r.diff);
+      r.code = "days";
+      r.pct = null;
+      r.why = (r.full ? "\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E40\u0E15\u0E47\u0E21\u0E40\u0E14\u0E37\u0E2D\u0E19 " : "") + "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E44\u0E21\u0E48\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19 (" + o.days + " \u0E01\u0E31\u0E1A " + o.prevDays + " \u0E27\u0E31\u0E19)" + (flip ? " \u0E1C\u0E25\u0E08\u0E36\u0E07\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E17\u0E34\u0E28\u0E44\u0E14\u0E49" : "");
+      r.state = flip ? "none" : "limited";
+      if (flip) r.diff = null;
+    }
+    return r;
+  }
+  function none(code, why2) {
+    return { state: "none", code, why: why2, cur: null, prev: null, diff: null, pct: null, days: 0, prevDays: 0, gates: [], reasons: [], clean: false };
+  }
+  function countPeriod(o) {
+    var B = base(o.from, o.to, o.n, o.readDay);
+    if (!B) return none("notyet", o.readDay < o.from ? "\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E21\u0E35\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E2D\u0E1A\u0E04\u0E25\u0E38\u0E21\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E08\u0E1A\u0E41\u0E25\u0E49\u0E27\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49");
+    if (!o.first || B.pa.slice(0, 7) < o.first) return none("nodata", o.first ? (o.what || "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25") + "\u0E40\u0E23\u0E34\u0E48\u0E21 " + mTh2(o.first) : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19");
+    if (B.pa.slice(0, 7) === o.first && !o.firstFull) return none("nodata", "\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E41\u0E23\u0E01\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + mTh2(o.first) + ") \u0E2D\u0E32\u0E08\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E40\u0E14\u0E37\u0E2D\u0E19");
+    var c = o.count ? o.count(B.a, B.b) : null, p = c == null ? null : o.count(B.pa, B.pb), full = false;
+    if (c == null || p == null) {
+      var F = o.month ? baseFull(o.from, o.to, o.n, o.readDay) : null;
+      if (F) {
+        B = F;
+        full = true;
+        c = o.month(F.a, F.b);
+        p = o.month(F.pa, F.pb);
+      }
+      if (!F || c == null || p == null) return none("nodata", "\u0E21\u0E35\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E22\u0E2D\u0E14\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19");
+    }
+    var r = cmpCount({ cur: c, prev: p, days: dayDiff(B.a, B.b), prevDays: dayDiff(B.pa, B.pb), full });
+    r.base = B;
+    return r;
+  }
+  function sumDays(rows, f) {
+    return function(a, b) {
+      return inDays(rows, a, b).reduce(function(s, r) {
+        return s + (f(r) || 0);
+      }, 0);
+    };
+  }
+  function sumMonths(rows, f) {
+    return function(a, b) {
+      return rows.reduce(function(s, r) {
+        return r.month >= a.slice(0, 7) && r.month <= b.slice(0, 7) ? s + (f(r) || 0) : s;
+      }, 0);
+    };
+  }
+  function lostPeriod(o) {
+    var y = o.year, M = y.monthly || [], f1 = M.length ? M[0].month : "", d = o.day, lost = function(r) {
+      return r.lost;
+    }, P = { from: o.from, to: o.to, n: o.n, readDay: o.readDay, first: f1, firstFull: /-01$/.test(f1), count: y.daily ? sumDays(y.daily, lost) : null, month: sumMonths(M, function(r) {
+      return r.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"];
+    }) };
+    if (y.daily || wholeMonths(o.from, o.to) && o.to < o.readDay) return countPeriod(P);
+    if (!d || d.complete !== true || !d.from) return none("nodata", "\u0E2D\u0E48\u0E32\u0E19\u0E22\u0E2D\u0E14\u0E23\u0E32\u0E22\u0E27\u0E31\u0E19\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A");
+    P.readDay = o.dayRead;
+    P.first = d.from.slice(0, 7);
+    P.firstFull = false;
+    P.count = sumDays(d.rows, lost);
+    P.month = null;
+    P.what = "\u0E22\u0E2D\u0E14\u0E23\u0E32\u0E22\u0E27\u0E31\u0E19";
+    return countPeriod(P);
+  }
+  function cctvPeriod(o) {
+    var c = o.cctv, n2 = function(r) {
+      return r.count;
+    };
+    return countPeriod({ from: o.from, to: o.to, n: o.n, readDay: o.readDay, first: (c.monthly || []).length ? c.monthly[0].month : "", count: c.daily ? sumDays(c.daily, n2) : null, month: sumMonths(c.monthly || [], n2) });
+  }
+  var PART = { cars: ["c", "m"], helmet: ["h"], c: ["c"], m: ["m"], h: ["h"] }, SUM = { c: "cars", m: "motorcycles", h: "noHelmet" }, PART_TH = { c: "\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C", m: "\u0E08\u0E22\u0E22.", h: "\u0E2B\u0E21\u0E27\u0E01" };
+  function has(v) {
+    return v != null;
+  }
+  function partVal(p, r) {
+    return r[SUM[p]] == null || r[p] && !r[p].some(has) ? null : r[SUM[p]];
+  }
+  function gateVal(kind, r) {
+    return PART[kind].reduce(function(t, p) {
+      var v = partVal(p, r);
+      return v == null ? t : (t || 0) + v;
+    }, null);
+  }
+  function withVal(rows, kind) {
+    return rows.filter(function(r) {
+      return gateVal(kind, r) != null;
+    });
+  }
+  function gateSum(rows, kind) {
+    var R = withVal(rows, kind), t = R.reduce(function(a, r) {
+      return a + gateVal(kind, r);
+    }, 0);
+    return { days: R.length, total: R.length ? t : null, avg: R.length ? t / R.length : null };
+  }
+  function gateMonths(rows) {
+    var by = {};
+    rows.forEach(function(r) {
+      var k = r.date.slice(0, 7);
+      (by[k] = by[k] || []).push(r);
+    });
+    return Object.keys(by).sort().map(function(k) {
+      var o = { month: k, days: by[k].length };
+      Object.keys(PART).forEach(function(p) {
+        o[p] = gateSum(by[k], p);
+      });
+      return o;
+    });
+  }
+  function hasGates(rows) {
+    return rows.length > 0 && rows.every(function(r) {
+      return r.c && r.m && r.h;
+    });
+  }
+  function cell(rows, p, i) {
+    var n2 = 0, z = 0, t = 0;
+    rows.forEach(function(r) {
+      var v = r[p][i];
+      if (v == null) return;
+      n2++;
+      t += v;
+      if (v === 0) z++;
+    });
+    return { days: n2, zero: z, blank: rows.length - n2, total: t };
+  }
+  function gateBy(rows, gates) {
+    return hasGates(rows) ? gates.map(function(g, i) {
+      return { gate: g, c: cell(rows, "c", i), m: cell(rows, "m", i), h: cell(rows, "h", i) };
+    }) : null;
+  }
+  function gateOnly(rows, gates, list) {
+    var ix = [].concat(list).map(function(g) {
+      return gates.indexOf(g);
+    }), pick2 = function(a) {
+      return ix.map(function(i) {
+        return a[i];
+      });
+    }, sum2 = function(a) {
+      return pick2(a).reduce(function(s, v) {
+        return s + (v || 0);
+      }, 0);
+    };
+    return rows.map(function(r) {
+      return { date: r.date, cars: sum2(r.c), motorcycles: sum2(r.m), noHelmet: sum2(r.h), c: pick2(r.c), m: pick2(r.m), h: pick2(r.h) };
+    });
+  }
+  var EVENT_GATE = { "2": 1 };
+  function partDays(rows, gates, kind, ref) {
+    var o = {}, P = PART[kind], R = withVal(rows, kind), F = ref ? withVal(ref, kind) : R;
+    if (!gates || !hasGates(R) || !hasGates(F)) return o;
+    var use = P.map(function(p) {
+      return gates.map(function(g, i) {
+        return !EVENT_GATE[g] && F.some(function(r) {
+          return has(r[p][i]);
+        });
+      });
+    });
+    R.forEach(function(r) {
+      var L = P.map(function(p, k) {
+        return gates.filter(function(g, i) {
+          return use[k][i] && !has(r[p][i]);
+        });
+      });
+      if (!L.some(function(x) {
+        return x.length;
+      })) return;
+      o[r.date] = "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32" + (L.every(function(x) {
+        return x.join() === L[0].join();
+      }) ? "\u0E17\u0E35\u0E48" + gatesTxt(L[0]) : L.map(function(x, k) {
+        return x.length ? PART_TH[P[k]] + "\u0E17\u0E35\u0E48" + gatesTxt(x) : "";
+      }).filter(Boolean).join(" \u0E41\u0E25\u0E30"));
+    });
+    return o;
+  }
+  function scopeOf(rows, gates, ref) {
+    var o = { none: {}, part: {} };
+    ["c", "m", "h"].forEach(function(p) {
+      o.none[p] = rows.filter(function(r) {
+        return partVal(p, r) == null;
+      }).map(function(r) {
+        return r.date;
+      });
+    });
+    ["cars", "helmet"].forEach(function(k) {
+      o.part[k] = partDays(rows, gates, k, ref);
+    });
+    return o;
+  }
+  function scopeTxt(rows, gates, ref) {
+    var S = scopeOf(rows, gates, ref), day = function(d) {
+      return +d.slice(8) + " " + TH2[+d.slice(5, 7) - 1];
+    };
+    return ["c", "m", "h"].map(function(p) {
+      var L = S.none[p];
+      return L.length ? "\u0E0A\u0E48\u0E2D\u0E07" + PART_TH[p] + "\u0E27\u0E48\u0E32\u0E07\u0E17\u0E31\u0E49\u0E07\u0E27\u0E31\u0E19 " + dayList(L, 3) + " (\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)" : "";
+    }).concat([["cars", "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32"], ["helmet", "\u0E2B\u0E21\u0E27\u0E01"]].map(function(k) {
+      var P = S.part[k[0]], D = Object.keys(P);
+      return D.length ? k[1] + "\u0E21\u0E35\u0E04\u0E48\u0E32\u0E1A\u0E32\u0E07\u0E1B\u0E23\u0E30\u0E15\u0E39 " + fmt(D.length) + " \u0E27\u0E31\u0E19 (" + D.slice(-3).map(function(d) {
+        return day(d) + " " + P[d];
+      }).join(", ") + ")" : "";
+    })).filter(Boolean).join(" \xB7 ");
+  }
+  function dupGates(x, kind, gates) {
+    var R = x.rows || [], P = PART[kind], A = R[0], all = gates.length ? gates.slice() : ["?"];
+    if (R.length < 2) return all;
+    if (!gates.length || !R.every(function(r) {
+      return P.every(function(p) {
+        return r[p];
+      });
+    })) return R.some(function(r) {
+      return P.some(function(p) {
+        return r[SUM[p]] !== A[SUM[p]];
+      });
+    }) ? all : [];
+    return gates.filter(function(g, i) {
+      return R.some(function(r) {
+        return P.some(function(p) {
+          return r[p][i] !== A[p][i];
+        });
+      });
+    });
+  }
+  function dupList(G) {
+    var q = G.quality || {};
+    return q.duplicates || (q.duplicateDates || []).map(function(d) {
+      return { date: d, rows: [] };
+    });
+  }
+  function chg(a, b) {
+    return b > 0 ? (a - b) / b * 100 : a > 0 ? Infinity : 0;
+  }
+  var TOL = 5;
+  function steady(x, y) {
+    return x === y || Math.abs(x - y) < Math.min(Math.abs(x), Math.abs(y)) && Math.abs(x - y) <= TOL;
+  }
+  function missDays(rows, a, b) {
+    var by = {}, o = [];
+    rows.forEach(function(r) {
+      by[r.date] = 1;
+    });
+    for (var d = a; d <= b; d = addDays(d, 1)) if (!by[d]) o.push(d);
+    return o;
+  }
+  function gateScope(A, P, gates, kind) {
+    var o = { zero: [], scope: [], blank: [], full: [] }, parts = kind === "helmet" ? ["h"] : ["c", "m"];
+    gates.forEach(function(g, i) {
+      var L = parts.map(function(q) {
+        return [cell(A, q, i), cell(P, q, i)];
+      }), any = function(f) {
+        return L.some(function(x) {
+          return f(x[0], x[1]);
+        });
+      }, t = [0, 1].map(function(k) {
+        return L.reduce(function(n2, x) {
+          return n2 + x[k].total;
+        }, 0);
+      });
+      if (!any(function(x, y) {
+        return x.days || y.days;
+      })) return;
+      if (any(function(x, y) {
+        return x.zero || y.zero;
+      })) o.zero.push({ gate: g, how: !t[0] && !t[1] ? "both" : !t[0] || !t[1] ? "one" : "some" });
+      else if (any(function(x, y) {
+        return !x.days !== !y.days;
+      })) o.scope.push(g);
+      else if (any(function(x, y) {
+        return x.days && (x.blank || y.blank);
+      })) o.blank.push(g);
+      else o.full.push(g);
+    });
+    return o;
+  }
+  function gatesTxt(L) {
+    return "\u0E1B\u0E23\u0E30\u0E15\u0E39 " + L.join(", ");
+  }
+  function zeroTxt(z) {
+    return [["both", " \u0E40\u0E1B\u0E47\u0E19 0 \u0E17\u0E38\u0E01\u0E27\u0E31\u0E19\u0E17\u0E31\u0E49\u0E07\u0E2A\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07"], ["one", " \u0E21\u0E35\u0E22\u0E2D\u0E14\u0E40\u0E1E\u0E35\u0E22\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27 \u0E2D\u0E35\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E1B\u0E47\u0E19 0"], ["some", " \u0E40\u0E1B\u0E47\u0E19 0 \u0E1A\u0E32\u0E07\u0E27\u0E31\u0E19\u0E2B\u0E23\u0E37\u0E2D\u0E1A\u0E32\u0E07\u0E0A\u0E48\u0E2D\u0E07"]].map(function(h) {
+      var L = z.filter(function(x) {
+        return x.how === h[0];
+      }).map(function(x) {
+        return x.gate;
+      });
+      return L.length ? gatesTxt(L) + h[1] : "";
+    }).filter(Boolean).join(" \xB7 ");
+  }
+  function cmpGate(o) {
+    var K = o.kind, B = o.base, A = withVal(o.cur, K), P = withVal(o.prev, K), a = gateSum(A, K), p = gateSum(P, K), rg = dayDiff(B.a, B.b), pr = dayDiff(B.pa, B.pb);
+    var r = { state: "none", cur: a.avg, prev: p.avg, total: a.days ? a.total : null, prevTotal: p.days ? p.total : null, diff: null, pct: null, days: a.days, prevDays: p.days, range: rg, prevRange: pr, gates: [], reasons: [], zero: [], code: "", why: "", clean: false, base: B };
+    var stop = function(code, why3) {
+      r.code = code;
+      r.why = why3;
+      return r;
+    };
+    if (!A.length || !P.length) return stop("nodata", !A.length ? "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49" : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19");
+    if (!o.gates || !hasGates(A) || !hasGates(P)) return stop("nogate", "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E43\u0E2B\u0E49\u0E15\u0E23\u0E27\u0E08");
+    var S = gateScope(A, P, o.gates, K), why2 = r.reasons, zg = S.zero.map(function(x) {
+      return x.gate;
+    });
+    r.zero = S.zero;
+    if (zg.length) why2.push({ code: "zero", gates: zg, text: "\u0E04\u0E48\u0E32 0 \u0E17\u0E35\u0E48" + gatesTxt(zg) + " \u0E23\u0E2D\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" });
+    var U = (o.dup || []).filter(function(x) {
+      return (x.date >= B.a && x.date <= B.b || x.date >= B.pa && x.date <= B.pb) && x.gates.some(function(g) {
+        return o.gates.indexOf(g) >= 0;
+      });
+    }), ug = o.gates.filter(function(g) {
+      return U.some(function(x) {
+        return x.gates.indexOf(g) >= 0;
+      });
+    });
+    if (U.length) why2.push({ code: "dup", gates: ug, days: U.map(function(x) {
+      return x.date;
+    }), text: "\u0E41\u0E16\u0E27\u0E0B\u0E49\u0E33\u0E17\u0E35\u0E48\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19 " + dayList(U.map(function(x) {
+      return x.date;
+    })) + " \u0E23\u0E2D\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" });
+    if (S.scope.length) why2.push({ code: "scope", gates: S.scope, text: gatesTxt(S.scope) + " \u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E1E\u0E35\u0E22\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27" });
+    if (S.blank.length) why2.push({ code: "blank", gates: S.blank, text: "\u0E0A\u0E48\u0E2D\u0E07\u0E27\u0E48\u0E32\u0E07\u0E1A\u0E32\u0E07\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48" + gatesTxt(S.blank) });
+    r.miss = missDays(A, B.a, B.b);
+    r.prevMiss = missDays(P, B.pa, B.pb);
+    var mA = r.miss.length, mP = r.prevMiss.length;
+    if (mA || mP) {
+      var at = function(L, x) {
+        return L.map(function(d) {
+          return dayDiff(x, d);
+        }).join();
+      };
+      why2.push({ code: "cover", gates: [], text: mA && mP ? mA !== mP ? "\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E02\u0E32\u0E14 " + mA + " \u0E27\u0E31\u0E19 \u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19\u0E02\u0E32\u0E14 " + mP + " \u0E27\u0E31\u0E19" : at(r.miss, B.a) === at(r.prevMiss, B.pa) ? "\u0E17\u0E31\u0E49\u0E07\u0E2A\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E02\u0E32\u0E14\u0E27\u0E31\u0E19\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E19 " + mA + " \u0E27\u0E31\u0E19" : "\u0E02\u0E32\u0E14 " + mA + " \u0E27\u0E31\u0E19\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19\u0E41\u0E15\u0E48\u0E04\u0E19\u0E25\u0E30\u0E27\u0E31\u0E19" : mA ? "\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E02\u0E32\u0E14 " + mA + " \u0E27\u0E31\u0E19" : "\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19\u0E02\u0E32\u0E14 " + mP + " \u0E27\u0E31\u0E19" });
+    }
+    if (why2.length) {
+      stop(why2[0].code, why2.map(function(x) {
+        return x.text;
+      }).join(" \u0E41\u0E25\u0E30"));
+      r.gates = why2[0].gates;
+      var F = S.full.filter(function(g) {
+        return ug.indexOf(g) < 0;
+      });
+      if (!mA && !mP && F.length) r.sub = { gates: F, cmp: cmpGate({ cur: gateOnly(A, o.gates, F), prev: gateOnly(P, o.gates, F), gates: F, kind: K, base: B }) };
+      return r;
+    }
+    var raw = chg(a.total, p.total), lim = function(code, text) {
+      r.state = "limited";
+      r.pct = null;
+      return stop(code, text);
+    };
+    r.state = "ok";
+    r.diff = a.avg - p.avg;
+    r.pct = pctOf(a.avg, p.avg);
+    r.dp = places(a.avg, p.avg);
+    r.clean = true;
+    var W = function(L, w) {
+      return L.filter(function(x) {
+        return isWeekend(x.date) === w;
+      });
+    }, aw = W(A, true).length, pw = W(P, true).length, w0 = W(P, false), w1 = W(P, true), av = function(L) {
+      return gateSum(L, K).total / L.length;
+    };
+    if (aw !== pw) {
+      var ok = (aw === 0 || w1.length > 0) && (aw === a.days || w0.length > 0), std = ok ? chg(a.total, (a.days - aw) * (w0.length ? av(w0) : 0) + aw * (w1.length ? av(w1) : 0)) : null, wt = "\u0E40\u0E2A\u0E32\u0E23\u0E4C\u2013\u0E2D\u0E32\u0E17\u0E34\u0E15\u0E22\u0E4C\u0E44\u0E21\u0E48\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19 (" + aw + " \u0E01\u0E31\u0E1A " + pw + " \u0E27\u0E31\u0E19)";
+      if (std == null || sign(raw) !== sign(std)) {
+        r.state = "none";
+        r.diff = r.pct = null;
+        r.clean = false;
+        why2.push({ code: "weekend", gates: [], text: wt + (std == null ? "" : " \u0E1C\u0E25\u0E08\u0E36\u0E07\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E17\u0E34\u0E28\u0E44\u0E14\u0E49") });
+        return stop("weekend", why2[0].text);
+      }
+      if (!steady(raw, std)) return lim("weekend", wt + " \u0E21\u0E35\u0E1C\u0E25\u0E15\u0E48\u0E2D\u0E1C\u0E25\u0E15\u0E48\u0E32\u0E07\u0E19\u0E35\u0E49");
+    }
+    if (a.days < 7) return lim("fewdays", "\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 " + a.days + " \u0E27\u0E31\u0E19 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E2B\u0E19\u0E36\u0E48\u0E07\u0E2A\u0E31\u0E1B\u0E14\u0E32\u0E2B\u0E4C");
+    return r;
+  }
+  function inDays(rows, a, b) {
+    return rows.filter(function(r) {
+      return r.date >= a && r.date <= b;
+    });
+  }
+  function gatePeriod(o) {
+    var D = o.gate && o.gate.daily || [];
+    if (!D.length) return none("nodata", "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25");
+    var next = addDays(D[D.length - 1].date, 1), B = base(o.from, o.to, o.n, next < o.today ? next : o.today);
+    if (!B) return none("nodata", "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49");
+    if (B.pa < D[0].date) return none("nodata", "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E23\u0E34\u0E48\u0E21 " + dTh2(D[0].date));
+    var A = inDays(D, B.a, B.b), P = inDays(D, B.pa, B.pb), G = o.gate.gates, one = o.only && hasGates(A) && hasGates(P);
+    return cmpGate({ cur: one ? gateOnly(A, G, o.only) : A, prev: one ? gateOnly(P, G, o.only) : P, gates: one ? [o.only] : G, kind: o.kind, base: B, dup: G ? dupList(o.gate).map(function(x) {
+      return { date: x.date, gates: dupGates(x, o.kind, G) };
+    }) : [] });
+  }
+  function pctTxt(p) {
+    return fmt(Math.abs(p), 1) + "%";
+  }
+  function trendTxt(c, unit) {
+    if (c.state === "none") return c.code === "nodata" || c.code === "notyet" ? "\u0E22\u0E31\u0E07\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21";
+    if (!c.diff) return "\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E1A\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19";
+    var d = c.dp || 0;
+    return (c.diff > 0 ? "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19" : "\u0E25\u0E14\u0E25\u0E07") + (rnd(c.diff, d) ? " " + dec(Math.abs(c.diff), d) : "\u0E19\u0E49\u0E2D\u0E22\u0E01\u0E27\u0E48\u0E32 " + dec(Math.pow(10, -d), d)) + " " + unit + (c.pct != null && Math.abs(c.pct) >= 0.05 ? " (" + pctTxt(c.pct) + ")" : "");
+  }
+  function whyTxt(c) {
+    return !c.why ? "" : c.state !== "none" || c.code === "nodata" || c.code === "notyet" ? c.why : "\u0E40\u0E19\u0E37\u0E48\u0E2D\u0E07\u0E08\u0E32\u0E01" + c.why;
+  }
+  var SHORT = { scope: "\u0E1A\u0E32\u0E07\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27", blank: "\u0E1A\u0E32\u0E07\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E21\u0E35\u0E0A\u0E48\u0E2D\u0E07\u0E27\u0E48\u0E32\u0E07", cover: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A", weekend: "\u0E40\u0E2A\u0E32\u0E23\u0E4C\u2013\u0E2D\u0E32\u0E17\u0E34\u0E15\u0E22\u0E4C\u0E44\u0E21\u0E48\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19", fewdays: "\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E16\u0E36\u0E07 7 \u0E27\u0E31\u0E19", days: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E44\u0E21\u0E48\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19", nogate: "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E43\u0E2B\u0E49\u0E15\u0E23\u0E27\u0E08" };
+  function whyShort(c) {
+    if (!c.why) return "";
+    if (c.code === "nodata" || c.code === "notyet") return c.why;
+    var L = (c.reasons || []).map(function(x) {
+      return x.code;
+    }), o = [], z = L.indexOf("zero") >= 0, d = L.indexOf("dup") >= 0;
+    if (!L.length) L = [c.code];
+    if (z || d) o.push((z && d ? "\u0E04\u0E48\u0E32 0 \u0E41\u0E25\u0E30\u0E41\u0E16\u0E27\u0E0B\u0E49\u0E33" : z ? "\u0E04\u0E48\u0E32 0 " : "\u0E41\u0E16\u0E27\u0E0B\u0E49\u0E33\u0E17\u0E35\u0E48\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19") + "\u0E23\u0E2D\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19");
+    L.forEach(function(k) {
+      if (SHORT[k]) o.push(SHORT[k]);
+    });
+    return o.join(" \xB7 ") || c.why;
+  }
+  function toneOf(key, c) {
+    return c.state !== "ok" || !c.diff || !(key === "acc" || key === "helmet" && c.clean) ? "flat" : c.diff > 0 ? "bad" : "good";
+  }
+  function helmetOdd(rows, gates) {
+    var o = [];
+    rows.forEach(function(r) {
+      if (r.h && r.m && gates) gates.forEach(function(g, i) {
+        if (r.h[i] > 0 && r.h[i] >= (r.m[i] || 0)) o.push({ date: r.date, gate: g, m: r.m[i], h: r.h[i] });
+      });
+      else if (r.noHelmet > 0 && r.noHelmet >= r.motorcycles) o.push({ date: r.date, gate: null, m: r.motorcycles, h: r.noHelmet });
+    });
+    return o;
+  }
+  function pending(G, a, b) {
+    var gs = G.gates || [], rows = inDays(G.daily || [], a, b), o = { dup: inDays(dupList(G), a, b).map(function(x) {
+      return { date: x.date, rows: x.rows || [], cars: dupGates(x, "cars", gs), helmet: dupGates(x, "helmet", gs) };
+    }), zero: [], blank: [], none: [], odd: helmetOdd(rows, G.gates) };
+    if (hasGates(rows)) ["c", "m", "h"].forEach(function(p) {
+      var kind = { c: "\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C", m: "\u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C", h: "\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01" }[p], N = rows.filter(function(r) {
+        return partVal(p, r) == null;
+      }).map(function(r) {
+        return r.date;
+      }), R = withVal(rows, p);
+      if (N.length) o.none.push({ kind, days: N });
+      gs.forEach(function(g, i) {
+        var z = [], e = [];
+        R.forEach(function(r) {
+          if (r[p][i] === 0) z.push(r.date);
+          else if (!has(r[p][i])) e.push(r.date);
+        });
+        if (z.length) o.zero.push({ gate: g, kind, days: z });
+        if (e.length && e.length < R.length && !EVENT_GATE[g]) o.blank.push({ gate: g, kind, days: e });
+      });
+    });
+    return o;
+  }
+  function cmpAvg(c, v) {
+    return c.state === "none" || c.dp == null ? avgTxt(v) : dec(v, c.dp);
+  }
+  function sides(c, unit) {
+    var B = c.base, gate = c.range != null, sum2 = c.state === "none";
+    if (!B || c.code === "nodata" || c.cur == null || c.prev == null) return null;
+    var u = sum2 ? unit.replace("/\u0E27\u0E31\u0E19", "") : unit, note = function(d, rg) {
+      return gate ? d === rg ? "\u0E04\u0E23\u0E1A " + d + " \u0E27\u0E31\u0E19" : "\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 " + d + " \u0E08\u0E32\u0E01 " + rg + " \u0E27\u0E31\u0E19" : c.full || c.days !== c.prevDays ? d + " \u0E27\u0E31\u0E19" : "";
+    };
+    var row = function(x, y, avg, total, days, rg) {
+      var v = gate && sum2 ? total : avg;
+      return { a: x, b: y, v, t: gate && !sum2 ? dec(v, c.dp || 0) : fmt(v), u, note: note(days, rg) };
+    };
+    return { sum: sum2, avg: gate && !sum2, rows: [row(B.a, B.b, c.cur, c.total, c.days, c.range), row(B.pa, B.pb, c.prev, c.prevTotal, c.prevDays, c.prevRange)] };
+  }
+  function subName(sub) {
+    return "\u0E40\u0E09\u0E1E\u0E32\u0E30" + gatesTxt(sub.gates);
+  }
+  function cmpSentence(name, c, unit) {
+    var S = sides(c, unit), w = whyTxt(c), out = c.state === "none", t = function(x) {
+      return x.t + " " + x.u + " (" + rangeTh(x.a, x.b) + (x.note ? ", " + x.note : "") + ")";
+    };
+    return name + " " + trendTxt(c, unit) + (w && out ? (/^เนื่องจาก/.test(w) ? " " : " \u0E40\u0E19\u0E37\u0E48\u0E2D\u0E07\u0E08\u0E32\u0E01") + w : "") + (!S ? "" : S.sum ? " \xB7 \u0E22\u0E2D\u0E14\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 " + t(S.rows[0]) + " \u0E41\u0E25\u0E30 " + t(S.rows[1]) : " \xB7 \u0E40\u0E17\u0E35\u0E22\u0E1A" + (S.avg ? "\u0E04\u0E48\u0E32\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " : " ") + t(S.rows[0]) + " \u0E01\u0E31\u0E1A " + t(S.rows[1])) + (w && !out ? " \xB7 \u0E02\u0E49\u0E2D\u0E08\u0E33\u0E01\u0E31\u0E14: " + w : "") + (c.sub ? " \xB7 " + cmpSentence(subName(c.sub), c.sub.cmp, unit) : "");
+  }
+  root.HUB_METRICS = {
+    version: "15.4",
+    TH: TH2,
+    mTh: mTh2,
+    dTh: dTh2,
+    rangeTh,
+    countPeriod,
+    lostPeriod,
+    cctvPeriod,
+    gatePeriod,
+    inDays,
+    cmpSentence,
+    fmt,
+    dec,
+    avgTxt,
+    whyShort,
+    dayList,
+    monthEnd,
+    shiftYM,
+    addDays,
+    dayDiff,
+    shiftDay,
+    isWeekend,
+    base,
+    baseFull,
+    wholeMonths,
+    pctOf,
+    cmpCount,
+    gateVal,
+    withVal,
+    gateSum,
+    gateMonths,
+    partDays,
+    scopeOf,
+    scopeTxt,
+    dupGates,
+    cmpAvg,
+    hasGates,
+    gateBy,
+    gateOnly,
+    cmpGate,
+    missDays,
+    zeroTxt,
+    pending,
+    sides,
+    trendTxt,
+    pctTxt,
+    toneOf,
+    whyTxt,
+    helmetOdd,
+    subName
+  };
+})(typeof globalThis === "undefined" ? window : globalThis);
+
 // ../server/lib/facts.js
+var MX = globalThis.HUB_METRICS;
 var TH = ["\u0E21.\u0E04.", "\u0E01.\u0E1E.", "\u0E21\u0E35.\u0E04.", "\u0E40\u0E21.\u0E22.", "\u0E1E.\u0E04.", "\u0E21\u0E34.\u0E22.", "\u0E01.\u0E04.", "\u0E2A.\u0E04.", "\u0E01.\u0E22.", "\u0E15.\u0E04.", "\u0E1E.\u0E22.", "\u0E18.\u0E04."];
 var THF = ["\u0E21\u0E01\u0E23\u0E32\u0E04\u0E21", "\u0E01\u0E38\u0E21\u0E20\u0E32\u0E1E\u0E31\u0E19\u0E18\u0E4C", "\u0E21\u0E35\u0E19\u0E32\u0E04\u0E21", "\u0E40\u0E21\u0E29\u0E32\u0E22\u0E19", "\u0E1E\u0E24\u0E29\u0E20\u0E32\u0E04\u0E21", "\u0E21\u0E34\u0E16\u0E38\u0E19\u0E32\u0E22\u0E19", "\u0E01\u0E23\u0E01\u0E0E\u0E32\u0E04\u0E21", "\u0E2A\u0E34\u0E07\u0E2B\u0E32\u0E04\u0E21", "\u0E01\u0E31\u0E19\u0E22\u0E32\u0E22\u0E19", "\u0E15\u0E38\u0E25\u0E32\u0E04\u0E21", "\u0E1E\u0E24\u0E28\u0E08\u0E34\u0E01\u0E32\u0E22\u0E19", "\u0E18\u0E31\u0E19\u0E27\u0E32\u0E04\u0E21"];
 var n = (x) => Number(x || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -6,17 +642,12 @@ var mTh = (m) => TH[+m.slice(5, 7) - 1] + " " + (+m.slice(0, 4) + 543);
 var dTh = (d) => +d.slice(8, 10) + " " + TH[+d.slice(5, 7) - 1] + " " + (+d.slice(0, 4) + 543) + (d.length > 10 ? " " + d.slice(11, 16) + " \u0E19." : "");
 var sum = (rows, f) => rows.reduce((a, r) => a + (f(r) || 0), 0);
 var isMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s || ""));
+var isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
 var prevMonth = (m) => {
   const y = +m.slice(0, 4), k = +m.slice(5, 7);
   return k === 1 ? y - 1 + "-12" : y + "-" + String(k - 1).padStart(2, "0");
 };
 var addDay = (d, k) => new Date(Date.parse(d + "T00:00:00Z") + k * 864e5).toISOString().slice(0, 10);
-function delta(cur, prev) {
-  const d = cur - prev;
-  if (!d) return "\u0E40\u0E17\u0E48\u0E32\u0E40\u0E14\u0E34\u0E21";
-  const p = prev ? " (" + (d > 0 ? "+" : "\u2212") + n(Math.round(Math.abs(d) * 1e3 / prev) / 10) + "%)" : " (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E40\u0E1B\u0E47\u0E19 0 \u0E08\u0E36\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30)";
-  return (d > 0 ? "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19 " : "\u0E25\u0E14\u0E25\u0E07 ") + n(Math.abs(d)) + p;
-}
 var TOPICS = {
   incidents: /อุบัติ|เหตุ|บาดเจ็บ|ผู้ป่วย|ป่วย|ชน|ล้ม|รถพยาบาล|incident|accident/i,
   lostfound: /ของหาย|หาย|เก็บได้|เก็บของ|รับคืน|คืนของ|lost|found|ของ/i,
@@ -110,14 +741,61 @@ var WHY = {
   "source-unreachable": "\u0E15\u0E34\u0E14\u0E15\u0E48\u0E2D\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49",
   "source-error": "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E15\u0E2D\u0E1A\u0E1C\u0E34\u0E14\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A",
   "source-schema": "\u0E2B\u0E31\u0E27\u0E04\u0E2D\u0E25\u0E31\u0E21\u0E19\u0E4C\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19",
+  "source-empty": "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E02\u0E2D\u0E07\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E27\u0E48\u0E32\u0E07",
   "source-not-configured": "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25"
 };
 var why = (c) => WHY[c] || "\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08 (" + c + ")";
 var topObj = (o, k, u) => Object.keys(o || {}).sort((a, b) => o[b] - o[a]).slice(0, k || 8).map((x) => x + " " + n(o[x]) + (u ? " " + u : "")).join(", ");
+var isAcc = (t) => /อุบัติเหตุ/.test(t);
+var dayRows = (rows, a, b, f) => sum(rows, (r) => r.date >= a && r.date <= b ? f(r) : 0);
+function comparers(stats, extra, liveInfo, today) {
+  const M = stats && stats.modules || {}, X = extra || {}, T = liveInfo && liveInfo.topics || {}, inc = M.incidents, incD = X.incidentsDaily, lf = M.lostfound, lfd = X.lostfoundDaily, g = M.gate, c = M.cctv, day = (s) => String(s || "").slice(0, 10);
+  const cnt2 = (R, o) => MX.countPeriod({ from: R.from, to: R.to, n: R.n, ...o });
+  return {
+    inc: (R, all) => !inc || !inc.monthly || !incD || incD.complete !== true ? null : cnt2(R, { readDay: day(T.incidents || incD.checkedAt), first: inc.monthly[0].month, count: (a, b) => dayRows(incD.rows, a, b, (r) => all || isAcc(r.type) ? r.count : 0) }),
+    lost: (R) => !lf || !lf.monthly || !lf.monthly.length ? null : MX.lostPeriod({ from: R.from, to: R.to, n: R.n, year: lf, readDay: day(T.lostfound || lf.updated), day: lfd, dayRead: day(lfd && lfd.checkedAt) }),
+    cctv: (R) => !c || !c.monthly || !c.monthly.length ? null : MX.cctvPeriod({ from: R.from, to: R.to, n: R.n, cctv: c, readDay: day(T.cctv || c.readAt || c.checkedAt || c.updated) }),
+    gate: (R, kind, only) => g && g.daily && g.daily.length ? MX.gatePeriod({ gate: g, kind, from: R.from, to: R.to, n: R.n, today, only }) : null
+  };
+}
+var qty = (S, u) => S.days ? n(S.total) + " " + u : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25";
+var avgQ = (S, u) => S.days ? MX.avgTxt(S.avg) + " " + u + "/\u0E27\u0E31\u0E19" : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25";
+var carQ = (rows, sep) => qty(MX.gateSum(rows, "cars"), "\u0E04\u0E31\u0E19") + " (\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "c"), "\u0E04\u0E31\u0E19") + sep + "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "m"), "\u0E04\u0E31\u0E19") + ")";
+var dayLine = (cnt2, a, b, unit, today) => n(cnt2(a, b)) + " " + unit + (a !== b ? "" : " (" + (a === today ? "\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E27\u0E32\u0E19 " : "\u0E27\u0E31\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32 ") + n(cnt2(addDay(a, -1), addDay(a, -1))) + " \xB7 7 \u0E27\u0E31\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E23\u0E27\u0E21 " + n(cnt2(addDay(a, -7), addDay(a, -1))) + ")");
+function dayLines(stats, extra, liveInfo, today, a, b) {
+  const M = stats && stats.modules || {}, X = extra || {}, T = liveInfo && liveInfo.topics || {}, inc = X.incidentsDaily, lf = M.lostfound, lfd = X.lostfoundDaily, g = M.gate, c = M.cctv, day = (s) => String(s || "").slice(0, 10), o = {}, now = a === b && a === today, what = now ? "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : "\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49";
+  const no = (at) => "\u0E22\u0E31\u0E07\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E02\u0E2D\u0E07" + what + "\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49" + (at ? " \u2014 \u0E1C\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E21\u0E37\u0E48\u0E2D " + dTh(at) : ""), line = (cnt2, unit) => dayLine(cnt2, a, b, unit, today);
+  if (inc && inc.rows) {
+    const cnt2 = (all) => (x, y) => dayRows(inc.rows, x, y, (r) => all || isAcc(r.type) ? r.count : 0), rd = T.incidents || inc.checkedAt;
+    o.incidents = inc.complete === true && day(rd) >= b ? "\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38 " + line(cnt2(false), "\u0E04\u0E23\u0E31\u0E49\u0E07") + " \xB7 \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E17\u0E38\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17 " + line(cnt2(true), "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C") : no(rd);
+  }
+  if (lf && lf.daily) {
+    const rd = T.lostfound || lf.updated;
+    o.lostfound = day(rd) >= b ? "\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + line((x, y) => dayRows(lf.daily, x, y, (r) => r.lost), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") + " \xB7 \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(dayRows(lf.daily, a, b, (r) => r.found)) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23" : no(rd);
+  } else if (lfd && lfd.rows) o.lostfound = lfd.complete === true && day(lfd.checkedAt) >= b ? "\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + line((x, y) => dayRows(lfd.rows, x, y, (r) => r.lost), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") + " \xB7 \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(dayRows(lfd.rows, a, b, (r) => r.found)) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23" : no(lfd.checkedAt);
+  if (g && g.daily && g.daily.length) {
+    const D = MX.inDays(g.daily, a, b), L = g.daily[g.daily.length - 1], one = (R) => "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + carQ(R, " ") + " \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(MX.gateSum(R, "helmet"), "\u0E23\u0E32\u0E22");
+    const sc = MX.scopeTxt(D, g.gates, MX.inDays(g.daily, a.slice(0, 7) + "-01", lastDay(b.slice(0, 7)))), dup = MX.pending(g, a, b).dup.map((x) => x.date);
+    o.gate = D.length ? one(D) + (a === b ? "" : " \u0E08\u0E32\u0E01 " + n(D.length) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25") + (sc ? " \xB7 " + sc : "") + (dup.length ? " \xB7 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 1 \u0E41\u0E16\u0E27 \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E2B\u0E25\u0E31\u0E07\u0E2A\u0E38\u0E14: " + MX.dayList(dup, 3) : "") : (now ? "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07" + (a === b ? "\u0E27\u0E31\u0E19\u0E19\u0E31\u0E49\u0E19" : "\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E31\u0E49\u0E19") + " (\u0E44\u0E21\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)") + " \u2014 \u0E27\u0E31\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E04\u0E37\u0E2D " + dTh(L.date) + ": " + one([L]);
+  }
+  if (c && c.monthly) {
+    const rd = T.cctv || c.readAt || c.checkedAt || c.updated;
+    o.cctv = !c.daily ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E22\u0E2D\u0E14\u0E23\u0E32\u0E22\u0E27\u0E31\u0E19 \u0E1C\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E40\u0E1B\u0E47\u0E19\u0E22\u0E2D\u0E14\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19" : day(rd) >= b ? line((x, y) => dayRows(c.daily, x, y, (r) => r.count), "\u0E04\u0E33\u0E02\u0E2D") : no(rd);
+  }
+  return o;
+}
+var todayLines = (stats, extra, liveInfo, today) => dayLines(stats, extra, liveInfo, today, today, today);
+var GATE_SRC = "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E08\u0E49\u0E32\u0E2B\u0E19\u0E49\u0E32\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E1C\u0E48\u0E32\u0E19\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21 (\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E23\u0E16\u0E2D\u0E2D\u0E01) \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E08\u0E32\u0E01\u0E01\u0E25\u0E49\u0E2D\u0E07\u0E42\u0E14\u0E22\u0E15\u0E23\u0E07 \xB7 \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E23\u0E32\u0E22 \u0E23\u0E16\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E31\u0E19 \u0E08\u0E36\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30\u0E01\u0E32\u0E23\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01";
+var gateTxt = (rows, gates) => (MX.gateBy(rows, gates) || []).map((x) => "\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x.gate + ": \u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E23\u0E27\u0E21 " + carQ(MX.gateOnly(rows, gates, x.gate), " ") + " \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(x.h, "\u0E23\u0E32\u0E22") + ((z) => z.length ? " (\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E1B\u0E47\u0E19 0: " + z.join(", ") + ")" : "")([["\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C", x.c], ["\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C", x.m]].filter((q) => q[1].zero).map((q) => q[0] + " " + q[1].zero + " \u0E43\u0E19 " + q[1].days + " \u0E27\u0E31\u0E19"))).join(" \xB7 ");
+function dayRange(ctx, today) {
+  const a = ctx && ctx.dayFrom, b = ctx && ctx.dayTo;
+  if (!isDay(a) || !isDay(b) || a > b || b > today || a === b && a === today) return null;
+  return { from: a, to: b, label: MX.rangeTh(a, b) };
+}
 function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
   const M = stats && stats.modules || {}, X = extra || {}, L = [], src = {};
   const today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), curM = today.slice(0, 7);
-  const from = ctx && isMonth(ctx.from) ? ctx.from : null, to = ctx && isMonth(ctx.to) ? ctx.to : null;
+  const DR = dayRange(ctx, today), from = !DR && ctx && isMonth(ctx.from) ? ctx.from : null, to = !DR && ctx && isMonth(ctx.to) ? ctx.to : null;
   const inR = (m) => from && to && m >= from && m <= to, rLabel = from && to ? from === to ? mTh(from) : mTh(from) + " \u2013 " + mTh(to) : "";
   const picked = question == null ? Object.keys(TOPICS) : topicsOf(question), use = new Set(picked.length ? picked : CORE);
   const LI = liveInfo || { topics: {}, errors: {} }, asOfSeen = [];
@@ -126,10 +804,15 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     L.push("[" + topic + " | " + period + (asOf ? " | \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E13 " + asOf : "") + "] " + text);
   };
   const part = (m) => m === curM ? " (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E40\u0E14\u0E37\u0E2D\u0E19)" : "";
-  L.push("\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 (\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22) \u0E04\u0E37\u0E2D " + dTh(today) + " \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49 = " + THF[+curM.slice(5, 7) - 1] + " " + (+curM.slice(0, 4) + 543) + " \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19 = " + mTh(prevMonth(curM)) + " \xB7 \u0E1B\u0E35\u0E19\u0E35\u0E49 = \u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + (+today.slice(0, 4) + 543) + (ctx && ctx.period === "today" ? " \xB7 \u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 \u201C\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49\u201D \u0E1A\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A (\u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E0A\u0E48\u0E27\u0E07 \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E40\u0E1B\u0E47\u0E19\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49)" : rLabel ? " \xB7 \u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39\u0E1A\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A: " + rLabel + " (\u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E0A\u0E48\u0E27\u0E07 \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49 \u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E43\u0E19\u0E04\u0E33\u0E15\u0E2D\u0E1A)" : ""));
+  const CMP = comparers(stats, extra, LI, today), RM = (m) => ({ from: m + "-01", to: m === curM ? today : lastDay(m), n: 1 }), say = (name, c2, unit) => !c2 || c2.state === "none" && (c2.code === "nodata" || c2.code === "notyet") ? "" : " \xB7 " + MX.cmpSentence(name, c2, unit), TL = todayLines(stats, extra, LI, today), DL = DR ? dayLines(stats, extra, LI, today, DR.from, DR.to) : {}, viewing = (topic, k, asOf) => {
+    if (DL[k]) add(topic, "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 " + DR.label, DL[k], asOf);
+  }, wantCmp = (m) => m >= prevMonth(curM) || inR(m) || [TH, THF].some((L2) => String(question || "").includes(L2[+m.slice(5, 7) - 1]));
+  const span = from && to ? +to.slice(0, 4) * 12 + +to.slice(5, 7) - (+from.slice(0, 4) * 12 + +from.slice(5, 7)) + 1 : 0, RV = span > 1 ? { from: from + "-01", to: to >= curM ? today : lastDay(to), n: ctx.period === "year" ? 12 : span } : null;
+  L.push("\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 (\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22) \u0E04\u0E37\u0E2D " + dTh(today) + " \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49 = " + THF[+curM.slice(5, 7) - 1] + " " + (+curM.slice(0, 4) + 543) + " \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19 = " + mTh(prevMonth(curM)) + " \xB7 \u0E1B\u0E35\u0E19\u0E35\u0E49 = \u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + (+today.slice(0, 4) + 543) + (ctx && ctx.period === "today" ? " \xB7 \u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 \u201C\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49\u201D \u0E1A\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A (\u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E0A\u0E48\u0E27\u0E07 \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E40\u0E1B\u0E47\u0E19\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49)" : rLabel || DR ? " \xB7 \u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39\u0E1A\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A: " + (DR ? DR.label : rLabel) + " (\u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E0A\u0E48\u0E27\u0E07 \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49 \u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E43\u0E19\u0E04\u0E33\u0E15\u0E2D\u0E1A)" : ""));
+  L.push("\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E38\u0E01\u0E15\u0E31\u0E27\u0E40\u0E1B\u0E47\u0E19\u0E22\u0E2D\u0E14\u0E15\u0E32\u0E21\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 \xB7 \u0E1C\u0E25\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E43\u0E0A\u0E49\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E08\u0E1A\u0E41\u0E25\u0E49\u0E27 \u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19\u0E17\u0E31\u0E49\u0E07\u0E2A\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07 (\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E27\u0E07\u0E40\u0E25\u0E47\u0E1A) \u0E08\u0E36\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E31\u0E1A\u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19");
   L.push("\u0E1B\u0E35\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19: \u0E23\u0E30\u0E1A\u0E1A\u0E21\u0E35\u0E1C\u0E25\u0E23\u0E27\u0E21\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E41\u0E25\u0E30\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19\u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E25\u0E23\u0E27\u0E21\u0E15\u0E32\u0E21\u0E1B\u0E35\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32\u0E17\u0E35\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E41\u0E25\u0E49\u0E27 (\u0E22\u0E01\u0E40\u0E27\u0E49\u0E19\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E27\u0E48\u0E32 \u201C\u0E1B\u0E35\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32\u201D \u0E44\u0E27\u0E49\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19)");
-  const errK = Object.keys(LI.errors || {}).filter((k) => ({ incidents: 1, lostfound: 1, lostfoundYear: 1, gate: 1 })[k] && use.has(k === "lostfoundYear" ? "lostfound" : k));
-  if (errK.length) L.push("\u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25: \u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A " + errK.map((k) => ({ incidents: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C", lostfound: "Lost & Found \u0E23\u0E32\u0E22\u0E27\u0E31\u0E19", lostfoundYear: "Lost & Found \u0E23\u0E32\u0E22\u0E1B\u0E35", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32/\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22" })[k] + " (" + why(LI.errors[k]) + ")" + (LI.stale && LI.stale[k] ? " \u2014 \u0E43\u0E0A\u0E49\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E40\u0E21\u0E37\u0E48\u0E2D " + dTh(LI.stale[k].at) : " \u2014 \u0E43\u0E0A\u0E49\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B")).join(", ") + " \u2014 \u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E19\u0E31\u0E49\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14\u0E02\u0E2D\u0E07\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49 \u0E15\u0E49\u0E2D\u0E07\u0E1A\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E15\u0E32\u0E21\u0E19\u0E31\u0E49\u0E19");
+  const errK = Object.keys(LI.errors || {}).filter((k) => ({ incidents: 1, lostfound: 1, lostfoundYear: 1, gate: 1, cctv: 1 })[k] && use.has(k === "lostfoundYear" ? "lostfound" : k));
+  if (errK.length) L.push("\u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25: \u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A " + errK.map((k) => ({ incidents: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C", lostfound: "Lost & Found \u0E23\u0E32\u0E22\u0E27\u0E31\u0E19", lostfoundYear: "Lost & Found \u0E23\u0E32\u0E22\u0E1B\u0E35", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32/\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV" })[k] + " (" + why(LI.errors[k]) + ")" + (LI.stale && LI.stale[k] ? " \u2014 \u0E43\u0E0A\u0E49\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E40\u0E21\u0E37\u0E48\u0E2D " + dTh(LI.stale[k].at) : " \u2014 \u0E43\u0E0A\u0E49\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B")).join(", ") + " \u2014 \u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E19\u0E31\u0E49\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E2D\u0E07\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49 \u0E15\u0E49\u0E2D\u0E07\u0E1A\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E15\u0E32\u0E21\u0E19\u0E31\u0E49\u0E19");
   const inc = M.incidents, incD = X.incidentsDaily;
   if (inc && inc.monthly && use.has("incidents")) {
     const incRead = LI.topics && LI.topics.incidents ? LI.topics.incidents : incD && incD.complete === true ? incD.checkedAt : "", asOf = dTh(incRead || inc.updated);
@@ -147,18 +830,9 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
       return "\u0E23\u0E27\u0E21 " + n(sum(Object.keys(t), (k) => t[k])) + " \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C (\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38 " + n(acc(t)) + ") \u2014 " + Object.keys(t).map((k) => k + " " + n(t[k])).join(", ");
     };
     const injured = (test) => incD ? sum(incD.rows.filter(test), (r) => r.injured) : null;
-    const byM = {};
     inc.monthly.forEach((r) => {
-      byM[r.month] = r;
-    });
-    inc.monthly.forEach((r) => {
-      const inj = injured((x) => x.date.slice(0, 7) === r.month), p = byM[prevMonth(r.month)], tC = totals([r]), all = sum(Object.keys(tC), (k) => tC[k]);
-      let cmp = "";
-      if (p) {
-        const tP = totals([p]);
-        cmp = " \xB7 \u0E40\u0E17\u0E35\u0E22\u0E1A " + mTh(p.month) + ": \u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 " + delta(all, sum(Object.keys(tP), (k) => tP[k])) + ", \u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38 " + delta(acc(tC), acc(tP));
-      }
-      add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", mTh(r.month) + part(r.month), line([r]) + (inj == null ? "" : " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(inj) + " \u0E04\u0E19") + cmp, asOf);
+      const inj = injured((x) => x.date.slice(0, 7) === r.month), R = RM(r.month);
+      add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", mTh(r.month) + part(r.month), line([r]) + (inj == null ? "" : " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(inj) + " \u0E04\u0E19") + (wantCmp(r.month) ? say("\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", CMP.inc(R), "\u0E04\u0E23\u0E31\u0E49\u0E07") + say("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E17\u0E38\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", CMP.inc(R, true), "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C") : ""), asOf);
     });
     const years = [...new Set(inc.monthly.map((r) => r.month.slice(0, 4)))];
     years.forEach((y) => {
@@ -166,55 +840,90 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
       add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + (+y + 543) + " \u0E40\u0E17\u0E48\u0E32\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + mTh(rr[0].month) + " \u2013 " + mTh(rr[rr.length - 1].month) + ")", line(rr) + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(injured((x) => x.date.slice(0, 4) === y)) + " \u0E04\u0E19", asOf);
     });
     add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + mTh(inc.monthly[0].month) + " \u2013 " + mTh(inc.monthly[inc.monthly.length - 1].month) + ")", line(inc.monthly) + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(inc.injuredTotal) + " \u0E04\u0E19 \xB7 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E01\u0E48\u0E2D\u0E19 " + mTh(inc.monthly[0].month) + " \u0E08\u0E36\u0E07\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E01\u0E31\u0E1A\u0E1B\u0E35\u0E01\u0E48\u0E2D\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49", asOf);
+    viewing("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "incidents", asOf);
     if (rLabel) {
       const rr = inc.monthly.filter((r) => inR(r.month));
-      if (rr.length) add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 " + rLabel, line(rr) + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(injured((x) => inR(x.date.slice(0, 7)))) + " \u0E04\u0E19", asOf);
+      if (rr.length) add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 " + rLabel, line(rr) + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(injured((x) => inR(x.date.slice(0, 7)))) + " \u0E04\u0E19" + (RV ? say("\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", CMP.inc(RV), "\u0E04\u0E23\u0E31\u0E49\u0E07") : ""), asOf);
     }
     if (incD && incD.complete === true && incD.checkedAt.slice(0, 10) === today) {
-      const d = incD.rows.filter((r) => r.date === today), y = incD.rows.filter((r) => r.date === addDay(today, -1)), byT = {};
+      const d = incD.rows.filter((r) => r.date === today), byT = {};
       d.forEach((r) => {
         byT[r.type] = (byT[r.type] || 0) + r.count;
       });
-      add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), "\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E41\u0E25\u0E49\u0E27 " + n(sum(d, (r) => r.count)) + " \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C" + (Object.keys(byT).length ? " (" + Object.keys(byT).map((k) => k + " " + n(byT[k])).join(", ") + ")" : "") + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(sum(d, (r) => r.injured)) + " \u0E04\u0E19 \xB7 \u0E40\u0E21\u0E37\u0E48\u0E2D\u0E27\u0E32\u0E19 " + n(sum(y, (r) => r.count)) + " \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C (\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E2D\u0E32\u0E08\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E22\u0E49\u0E2D\u0E19\u0E2B\u0E25\u0E31\u0E07)", dTh(incRead || incD.checkedAt));
+      add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), TL.incidents + (Object.keys(byT).length ? " \xB7 \u0E41\u0E22\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17: " + Object.keys(byT).map((k) => k + " " + n(byT[k])).join(", ") : "") + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(sum(d, (r) => r.injured)) + " \u0E04\u0E19 (\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E2D\u0E32\u0E08\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E22\u0E49\u0E2D\u0E19\u0E2B\u0E25\u0E31\u0E07)", dTh(incRead || incD.checkedAt));
     } else add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u2014 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E43\u0E19\u0E23\u0E30\u0E1A\u0E1A\u0E04\u0E37\u0E2D\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48 " + (incD ? dTh(incD.lastEntry) : "\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A"), asOf);
   }
   const lf = M.lostfound, lfs = X.lostfoundStatus;
   if (lf && lf.monthly && use.has("lostfound")) {
     src.lostfound = "Lost & Found (Sheet \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22)";
-    const asOf = dTh(lf.updated), st = {}, byM = {};
+    const asOf = dTh(lf.updated), st = {};
     (lfs && lfs.monthly || []).forEach((r) => {
       st[r.month] = r;
     });
-    lf.monthly.forEach((r) => {
-      byM[r.month] = r;
+    const lfLine = (rr) => "\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(sum(rr, (r) => r.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"])) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23, \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(sum(rr, (r) => r.byType["\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07"])) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23, \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(sum(rr, (r) => r.byType["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19"])) + " \u0E09\u0E1A\u0E31\u0E1A";
+    lf.monthly.forEach((r) => add("Lost & Found", mTh(r.month) + part(r.month), lfLine([r]) + (st[r.month] ? ", \u0E2A\u0E16\u0E32\u0E19\u0E30 \u201C\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u201D " + n(st[r.month].returned) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23" : "") + (wantCmp(r.month) ? say("\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22", CMP.lost(RM(r.month)), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") : ""), asOf));
+    if (RV) {
+      const rr = lf.monthly.filter((r) => inR(r.month));
+      if (rr.length) add("Lost & Found", "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 " + rLabel, lfLine(rr) + say("\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22", CMP.lost(RV), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), asOf);
+    }
+    if (TL.lostfound) add("Lost & Found", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), TL.lostfound, asOf);
+    viewing("Lost & Found", "lostfound", asOf);
+    const lfy = [...new Set(lf.monthly.map((r) => r.month.slice(0, 4)))];
+    if (lfy.length > 1) lfy.forEach((y) => {
+      const be = String(+y + 543), yy = (lf.years || []).filter((x) => x.year === be)[0];
+      add("Lost & Found", "\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + be + " \u0E40\u0E17\u0E48\u0E32\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", lfLine(lf.monthly.filter((r) => r.month.slice(0, 4) === y)) + (yy && yy.source !== "tab" ? " \u2014 \u0E1B\u0E35\u0E19\u0E35\u0E49" + (yy.tab === "empty" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E27\u0E48\u0E32\u0E07" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35") + " \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E08\u0E32\u0E01 LF_New \u0E44\u0E21\u0E48\u0E23\u0E27\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E32\u0E01\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E40\u0E14\u0E34\u0E21" : yy && yy.added ? " \u2014 \u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 " + n(yy.added) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19 LF_New \u0E19\u0E31\u0E1A\u0E23\u0E27\u0E21\u0E43\u0E2B\u0E49\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A\u0E0B\u0E49\u0E33" : ""), asOf);
     });
-    const tot = (r) => sum(Object.keys(r.byType), (k) => r.byType[k]);
-    lf.monthly.forEach((r) => {
-      const p = byM[prevMonth(r.month)];
-      add("Lost & Found", mTh(r.month) + part(r.month), "\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(r.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"]) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23, \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(r.byType["\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07"]) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23, \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(r.byType["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19"]) + " \u0E09\u0E1A\u0E31\u0E1A" + (st[r.month] ? ", \u0E2A\u0E16\u0E32\u0E19\u0E30 \u201C\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u201D " + n(st[r.month].returned) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23" : "") + (p ? " \xB7 \u0E40\u0E17\u0E35\u0E22\u0E1A " + mTh(p.month) + ": \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + delta(r.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"] || 0, p.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"] || 0) + ", \u0E23\u0E27\u0E21\u0E17\u0E38\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17 " + delta(tot(r), tot(p)) : ""), asOf);
-    });
-    add("Lost & Found", "\u0E17\u0E31\u0E49\u0E07\u0E1B\u0E35\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", "\u0E23\u0E27\u0E21 " + n(lf.total) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u2014 \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(lf.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"]) + ", \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(lf.byType["\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07"]) + ", \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(lf.byType["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19"]) + " \u0E09\u0E1A\u0E31\u0E1A \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30 \u201C\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u201D " + n(lf.returned) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 (\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E01\u0E31\u0E1A\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E23\u0E31\u0E1A\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02)", asOf);
+    add("Lost & Found", "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + mTh(lf.monthly[0].month) + " \u2013 " + mTh(lf.monthly[lf.monthly.length - 1].month) + ")", "\u0E23\u0E27\u0E21 " + n(lf.total) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u2014 \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(lf.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"]) + ", \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(lf.byType["\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07"]) + ", \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(lf.byType["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19"]) + " \u0E09\u0E1A\u0E31\u0E1A \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30 \u201C\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u201D " + n(lf.returned) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 (\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E01\u0E31\u0E1A\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E23\u0E31\u0E1A\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02)", asOf);
   }
   const g = M.gate;
   if (g && g.monthly && use.has("gate")) {
-    src.gate = "\u0E41\u0E1A\u0E1A\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22";
-    const last = g.daily[g.daily.length - 1], asOf = dTh(last.date), byM = {};
+    src.gate = "\u0E41\u0E1A\u0E1A\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22 (\u0E40\u0E08\u0E49\u0E32\u0E2B\u0E19\u0E49\u0E32\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01)";
+    const last = g.daily[g.daily.length - 1], asOf = dTh(last.date), GT = "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22";
+    const gLine = (rows) => {
+      const a = MX.gateSum(rows, "cars"), h = MX.gateSum(rows, "helmet"), same = a.days === h.days, sc = MX.scopeTxt(rows, g.gates), dn = (S) => same || !S.days ? "" : " \u0E08\u0E32\u0E01 " + n(S.days) + " \u0E27\u0E31\u0E19";
+      return "\u0E22\u0E2D\u0E14\u0E2A\u0E30\u0E2A\u0E21: \u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E23\u0E27\u0E21 " + qty(a, "\u0E04\u0E31\u0E19") + " (\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "c"), "\u0E04\u0E31\u0E19") + ", \u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "m"), "\u0E04\u0E31\u0E19") + "), \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22 " + qty(h, "\u0E23\u0E32\u0E22") + " \xB7 \u0E04\u0E48\u0E32\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22\u0E15\u0E48\u0E2D\u0E27\u0E31\u0E19" + (same ? "\u0E08\u0E32\u0E01 " + n(a.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : "\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25") + ": \u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + avgQ(a, "\u0E04\u0E31\u0E19") + dn(a) + ", \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + avgQ(h, "\u0E23\u0E32\u0E22") + dn(h) + (sc ? " \xB7 " + sc : "");
+    };
+    const gCmp = (R) => say("\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32", CMP.gate(R, "cars"), "\u0E04\u0E31\u0E19/\u0E27\u0E31\u0E19") + say("\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", CMP.gate(R, "helmet"), "\u0E23\u0E32\u0E22/\u0E27\u0E31\u0E19"), inM = (m) => g.daily.filter((r) => r.date.slice(0, 7) === m);
+    add(GT, "\u0E17\u0E35\u0E48\u0E21\u0E32\u0E41\u0E25\u0E30\u0E02\u0E2D\u0E1A\u0E40\u0E02\u0E15", GATE_SRC + (g.gates ? " \xB7 \u0E1B\u0E23\u0E30\u0E15\u0E39\u0E17\u0E35\u0E48\u0E21\u0E35\u0E0A\u0E48\u0E2D\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01: " + g.gates.join(", ") + " (\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E2D\u0E37\u0E48\u0E19\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)" : "") + " \xB7 \u0E04\u0E48\u0E32 0 \u0E04\u0E07\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E19\u0E31\u0E1A", asOf);
     g.monthly.forEach((r) => {
-      byM[r.month] = r;
+      const rows = inM(r.month);
+      if (rows.length) add(GT, mTh(r.month) + part(r.month), gLine(rows) + (wantCmp(r.month) ? gCmp(RM(r.month)) : ""), asOf);
     });
-    const avg = (r, k) => n(Math.round(r[k] / Math.max(1, r.days)));
-    g.monthly.forEach((r) => {
-      const p = byM[prevMonth(r.month)];
-      add("\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", mTh(r.month) + " (" + n(r.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25)" + part(r.month), "\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C\u0E40\u0E02\u0E49\u0E32 " + n(r.cars) + " \u0E04\u0E31\u0E19, \u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C\u0E40\u0E02\u0E49\u0E32 " + n(r.motorcycles) + " \u0E04\u0E31\u0E19, \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22 " + n(r.noHelmet) + " \u0E23\u0E32\u0E22 \xB7 \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22\u0E15\u0E48\u0E2D\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25: \u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + avg(r, "cars") + ", \u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + avg(r, "motorcycles") + ", \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + avg(r, "noHelmet") + (p ? " \xB7 \u0E40\u0E17\u0E35\u0E22\u0E1A " + mTh(p.month) + " (\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21 \u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2D\u0E32\u0E08\u0E15\u0E48\u0E32\u0E07\u0E01\u0E31\u0E19): \u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + delta(r.cars, p.cars) + ", \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + delta(r.noHelmet, p.noHelmet) : "") + " \u2014 \u0E21\u0E35\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E23\u0E16\u0E2D\u0E2D\u0E01 \u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E21\u0E35\u0E15\u0E31\u0E27\u0E2B\u0E32\u0E23\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E04\u0E34\u0E14\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E01\u0E32\u0E23\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", asOf);
+    if (RV) {
+      const rows = g.daily.filter((r) => r.date >= RV.from && r.date <= RV.to);
+      if (rows.length) add(GT, "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 " + rLabel, gLine(rows) + gCmp(RV), asOf);
+    }
+    if (/ประตู|gate/i.test(question || "")) g.monthly.map((r) => r.month).slice(-6).forEach((m) => {
+      const t = MX.hasGates(inM(m)) ? gateTxt(inM(m), g.gates) : "";
+      if (t) add(GT, "\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39 " + mTh(m) + part(m), t, asOf);
     });
-    const d = g.daily.filter((r) => r.date === today)[0];
-    add("\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), d ? "\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C\u0E40\u0E02\u0E49\u0E32 " + n(d.cars) + " \u0E04\u0E31\u0E19, \u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C\u0E40\u0E02\u0E49\u0E32 " + n(d.motorcycles) + " \u0E04\u0E31\u0E19, \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + n(d.noHelmet) + " \u0E23\u0E32\u0E22" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u2014 \u0E27\u0E31\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E04\u0E37\u0E2D " + dTh(last.date) + " (\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + n(last.cars) + " \u0E04\u0E31\u0E19, \u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + n(last.motorcycles) + " \u0E04\u0E31\u0E19, \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + n(last.noHelmet) + " \u0E23\u0E32\u0E22)", asOf);
+    if (/ประตู|gate/i.test(question || "") && g.gates) {
+      const m = last.date.slice(0, 7), per = [["cars", "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32", "\u0E04\u0E31\u0E19/\u0E27\u0E31\u0E19"], ["helmet", "\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", "\u0E23\u0E32\u0E22/\u0E27\u0E31\u0E19"]].flatMap(([k, nm, u]) => g.gates.map((x) => {
+        const c2 = CMP.gate(RM(m), k, x);
+        return c2 && c2.code !== "nodata" && c2.code !== "nogate" ? MX.cmpSentence("\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x + " " + nm, c2, u) : "";
+      })).filter(Boolean);
+      if (per.length) add(GT, "\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39 " + mTh(m) + part(m), per.join(" | "), asOf);
+    }
+    const miss = [], rdG = LI.topics && LI.topics.gate ? String(LI.topics.gate).slice(0, 10) : last.date;
+    if (last.date >= curM + "-01" || rdG >= curM + "-02") {
+      for (let x = curM + "-01"; x < rdG && x < today; x = addDay(x, 1)) if (!g.daily.some((r) => r.date === x)) miss.push(x);
+    }
+    if (miss.length) add(GT, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49", miss.map(dTh).join(", ") + " \u2014 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0", asOf);
+    const PD = MX.pending(g, prevMonth(curM) + "-01", today), WAIT = "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E23\u0E2D\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19 (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E16\u0E36\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49)", carsOf = (r) => qty(MX.gateSum([r], "cars"), "\u0E04\u0E31\u0E19"), gz = [...new Set(PD.zero.map((x) => x.gate))];
+    if (PD.dup.length) add(GT, WAIT, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E0B\u0E49\u0E33: " + PD.dup.map((x) => dTh(x.date) + (x.rows.length ? " \u0E21\u0E35 " + n(x.rows.length) + " \u0E41\u0E16\u0E27 (" + x.rows.map((r) => "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + carsOf(r) + (r.used ? " \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E19\u0E35\u0E49" : "")).join(" / ") + ")" : " \u0E21\u0E35\u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 1 \u0E41\u0E16\u0E27") + (x.cars.length || x.helmet.length ? "" : " \u0E04\u0E48\u0E32\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19\u0E17\u0E38\u0E01\u0E41\u0E16\u0E27")).join(", ") + " \u2014 \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E2B\u0E25\u0E31\u0E07\u0E2A\u0E38\u0E14 \u0E44\u0E21\u0E48\u0E1A\u0E27\u0E01\u0E0B\u0E49\u0E33 \u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E23\u0E27\u0E21\u0E27\u0E31\u0E19\u0E0B\u0E36\u0E48\u0E07\u0E41\u0E16\u0E27\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21", asOf);
+    if (gz.length) add(GT, WAIT, "\u0E04\u0E48\u0E32 0 \u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E19\u0E31\u0E1A: " + gz.map((x) => "\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x + " " + PD.zero.filter((z) => z.gate === x).map((z) => z.kind + " " + n(z.days.length) + " \u0E27\u0E31\u0E19").join(" ")).join(", ") + " \u2014 \u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19 0 \u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01", asOf);
+    const odd = PD.odd.slice(-6);
+    if (odd.length) add(GT, "\u0E04\u0E48\u0E32\u0E17\u0E35\u0E48\u0E23\u0E2D\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A (\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A\u0E2A\u0E32\u0E40\u0E2B\u0E15\u0E38 \u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E15\u0E31\u0E14\u0E2D\u0E2D\u0E01)", odd.map((o) => dTh(o.date) + (o.gate ? " \u0E1B\u0E23\u0E30\u0E15\u0E39 " + o.gate : "") + " \u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + (o.m == null ? "\u0E27\u0E48\u0E32\u0E07" : n(o.m) + " \u0E04\u0E31\u0E19") + " \u0E41\u0E15\u0E48\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + n(o.h) + " \u0E23\u0E32\u0E22").join(" \xB7 "), asOf);
+    add(GT, "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), TL.gate, asOf);
+    viewing(GT, "gate", asOf);
   }
   const c = M.cctv;
   if (c && c.monthly && use.has("cctv")) {
     src.cctv = "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV";
     const cAt = dTh(LI.topics && LI.topics.cctv ? LI.topics.cctv : c.readAt || c.checkedAt || c.updated), kv = (o) => Object.keys(o || {}).filter((k) => o[k]).map((k) => k + " " + n(o[k])).join(", ");
-    c.monthly.slice(-12).forEach((r) => add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", mTh(r.month), n(r.count) + " \u0E04\u0E33\u0E02\u0E2D" + (r.byStatus ? " (" + kv(r.byStatus) + ")" : ""), cAt));
+    c.monthly.slice(-12).forEach((r) => add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", mTh(r.month) + part(r.month), n(r.count) + " \u0E04\u0E33\u0E02\u0E2D" + (r.byStatus ? " (" + kv(r.byStatus) + ")" : "") + (wantCmp(r.month) ? say("\u0E04\u0E33\u0E02\u0E2D", CMP.cctv(RM(r.month)), "\u0E04\u0E33\u0E02\u0E2D") : ""), cAt));
+    if (TL.cctv) add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), TL.cctv, cAt);
+    viewing("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", "cctv", cAt);
     add("\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", n(c.total) + " \u0E04\u0E33\u0E02\u0E2D" + (c.byStatus ? " \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30: " + kv(c.byStatus) : "") + (c.footage ? " \xB7 \u0E1C\u0E25\u0E15\u0E23\u0E27\u0E08\u0E20\u0E32\u0E1E: " + kv(c.footage) : "") + (c.updated ? " \xB7 \u0E04\u0E33\u0E02\u0E2D\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 " + dTh(c.updated) : "") + (c.byUnit && (c.byUnit.MLC || c.byUnit.LA || c.byUnit.PMH) ? " \xB7 \u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D\u0E02\u0E2D\u0E07 MLC/LA/PMH" : " \xB7 \u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E40\u0E1B\u0E47\u0E19\u0E1E\u0E37\u0E49\u0E19\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E27\u0E19\u0E01\u0E25\u0E32\u0E07 (\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D\u0E02\u0E2D\u0E07 MLC, LA, PMH)"), cAt);
   }
   const aw = X.anywheel;
@@ -245,13 +954,13 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     src.vehicle = "\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30";
     const SM = "\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32 \u2013 \u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C", sm = vr.studentMoto, ks = Object.keys(vr.rows), have = ks.filter((k) => vr.rows[k] != null);
     const snapKs = ks.filter((k) => k !== SM || !sm);
-    add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 (\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14)", "\u0E22\u0E2D\u0E14\u0E08\u0E32\u0E01\u0E41\u0E16\u0E27\u0E2A\u0E38\u0E14\u0E17\u0E49\u0E32\u0E22\u0E02\u0E2D\u0E07 Sheet (1 \u0E41\u0E16\u0E27 = 1 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E15\u0E31\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E0B\u0E49\u0E33/\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01)", snapKs.map((k) => k + " " + (vr.rows[k] == null ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" + (k === SM && vr.studentMotoErr ? " \u2014 \u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08: " + why(vr.studentMotoErr) : "") : n(vr.rows[k]) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23")).join(", "), dTh(vr.updated));
+    add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 (\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07)", "\u0E22\u0E2D\u0E14\u0E08\u0E32\u0E01\u0E41\u0E16\u0E27\u0E2A\u0E38\u0E14\u0E17\u0E49\u0E32\u0E22\u0E02\u0E2D\u0E07 Sheet (1 \u0E41\u0E16\u0E27 = 1 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E15\u0E31\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E0B\u0E49\u0E33/\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01)", snapKs.map((k) => k + " " + (vr.rows[k] == null ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" + (k === SM && vr.studentMotoErr ? " \u2014 \u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08: " + why(vr.studentMotoErr) : "") : n(vr.rows[k]) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23")).join(", "), dTh(vr.updated));
     if (sm) {
-      add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 " + SM + " (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14)", dTh(sm.range.from) + " \u2013 " + dTh(sm.range.to), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19 " + n(sm.registrations) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 (1 RefCode = 1 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \xB7 RefCode \u0E0B\u0E49\u0E33 " + n(sm.duplicateRefs) + " \u0E41\u0E16\u0E27\u0E19\u0E31\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27 \xB7 \u0E41\u0E16\u0E27\u0E44\u0E21\u0E48\u0E21\u0E35 RefCode " + n(sm.rowsWithoutRef) + " \u0E41\u0E16\u0E27\u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A) \xB7 \u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(sm.vehiclesDeclared) + " \u0E04\u0E31\u0E19 (\u0E44\u0E21\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(sm.rowsNoCount) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23) \xB7 \u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E23\u0E16\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(sm.platesFilled) + " \u0E0A\u0E48\u0E2D\u0E07 (\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19 " + n(sm.rowsCountMismatch) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23)", dTh(sm.checkedAt));
-      add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 " + SM + " (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14)", "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2B\u0E21\u0E27\u0E14 (\u0E2B\u0E19\u0E48\u0E27\u0E22: \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19)", "\u0E27\u0E34\u0E17\u0E22\u0E32\u0E40\u0E02\u0E15: " + topObj(sm.byCampus, 8, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E22\u0E19\u0E15\u0E4C: " + topObj(sm.byEngine, 8, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") + " \xB7 \u0E04\u0E13\u0E30/\u0E2A\u0E48\u0E27\u0E19\u0E07\u0E32\u0E19 (\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E41\u0E23\u0E01): " + topObj(sm.byFaculty, 6, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), dTh(sm.checkedAt));
+      add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 " + SM + " (\u0E2D\u0E48\u0E32\u0E19\u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07)", dTh(sm.range.from) + " \u2013 " + dTh(sm.range.to), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19 " + n(sm.registrations) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 (1 RefCode = 1 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \xB7 RefCode \u0E0B\u0E49\u0E33 " + n(sm.duplicateRefs) + " \u0E41\u0E16\u0E27\u0E19\u0E31\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27 \xB7 \u0E41\u0E16\u0E27\u0E44\u0E21\u0E48\u0E21\u0E35 RefCode " + n(sm.rowsWithoutRef) + " \u0E41\u0E16\u0E27\u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A) \xB7 \u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(sm.vehiclesDeclared) + " \u0E04\u0E31\u0E19 (\u0E44\u0E21\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(sm.rowsNoCount) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23) \xB7 \u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E23\u0E16\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(sm.platesFilled) + " \u0E0A\u0E48\u0E2D\u0E07 (\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19 " + n(sm.rowsCountMismatch) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23)", dTh(sm.checkedAt));
+      add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 " + SM + " (\u0E2D\u0E48\u0E32\u0E19\u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07)", "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2B\u0E21\u0E27\u0E14 (\u0E2B\u0E19\u0E48\u0E27\u0E22: \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19)", "\u0E27\u0E34\u0E17\u0E22\u0E32\u0E40\u0E02\u0E15: " + topObj(sm.byCampus, 8, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E22\u0E19\u0E15\u0E4C: " + topObj(sm.byEngine, 8, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") + " \xB7 \u0E04\u0E13\u0E30/\u0E2A\u0E48\u0E27\u0E19\u0E07\u0E32\u0E19 (\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E41\u0E23\u0E01): " + topObj(sm.byFaculty, 6, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), dTh(sm.checkedAt));
     }
     const tot = have.reduce((a, k) => a + vr.rows[k], 0);
-    add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30", "\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21 (\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A)", "\u0E23\u0E27\u0E21 " + n(tot) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E08\u0E32\u0E01 " + have.length + " \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + have.join(", ") + ")" + (have.length < ks.length ? " \u2014 \u0E44\u0E21\u0E48\u0E23\u0E27\u0E21 " + ks.filter((k) => vr.rows[k] == null).join(", ") + " \u0E40\u0E1E\u0E23\u0E32\u0E30\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" : "") + (sm ? " \xB7 \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38: \u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 \u2014 \u0E2A\u0E14\u0E40\u0E09\u0E1E\u0E32\u0E30 " + SM + " (\u0E19\u0E31\u0E1A\u0E15\u0E32\u0E21 RefCode) \u0E2A\u0E48\u0E27\u0E19\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E2D\u0E37\u0E48\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E22\u0E2D\u0E14\u0E08\u0E32\u0E01\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E13 " + dTh(vr.updated) + " \u0E19\u0E31\u0E1A\u0E15\u0E32\u0E21\u0E41\u0E16\u0E27 \u0E08\u0E36\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E01\u0E32\u0E23\u0E23\u0E27\u0E21\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E15\u0E48\u0E32\u0E07\u0E40\u0E27\u0E25\u0E32/\u0E15\u0E48\u0E32\u0E07\u0E19\u0E34\u0E22\u0E32\u0E21 \u0E2B\u0E49\u0E32\u0E21\u0E40\u0E23\u0E35\u0E22\u0E01\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E19\u0E35\u0E49\u0E27\u0E48\u0E32 \u201C\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14\u201D" : ""), sm ? dTh(sm.checkedAt) + " (\u0E2A\u0E14) / " + dTh(vr.updated) + " (\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B)" : dTh(vr.updated));
+    add("\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30", "\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21 (\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A)", "\u0E23\u0E27\u0E21 " + n(tot) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E08\u0E32\u0E01 " + have.length + " \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + have.join(", ") + ")" + (have.length < ks.length ? " \u2014 \u0E44\u0E21\u0E48\u0E23\u0E27\u0E21 " + ks.filter((k) => vr.rows[k] == null).join(", ") + " \u0E40\u0E1E\u0E23\u0E32\u0E30\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" : "") + (sm ? " \xB7 \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38: \u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E19\u0E35\u0E49\u0E2D\u0E48\u0E32\u0E19\u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E40\u0E09\u0E1E\u0E32\u0E30 " + SM + " (\u0E19\u0E31\u0E1A\u0E15\u0E32\u0E21 RefCode) \u0E2A\u0E48\u0E27\u0E19\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E2D\u0E37\u0E48\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E22\u0E2D\u0E14\u0E08\u0E32\u0E01\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E13 " + dTh(vr.updated) + " \u0E19\u0E31\u0E1A\u0E15\u0E32\u0E21\u0E41\u0E16\u0E27 \u0E08\u0E36\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E01\u0E32\u0E23\u0E23\u0E27\u0E21\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E15\u0E48\u0E32\u0E07\u0E40\u0E27\u0E25\u0E32/\u0E15\u0E48\u0E32\u0E07\u0E19\u0E34\u0E22\u0E32\u0E21 \u0E2B\u0E49\u0E32\u0E21\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E19\u0E35\u0E49\u0E40\u0E1B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E13 \u0E40\u0E27\u0E25\u0E32\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E19" : ""), sm ? dTh(sm.checkedAt) + " (\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07) / " + dTh(vr.updated) + " (\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B)" : dTh(vr.updated));
   }
   const oc = X.opsCheck;
   if (oc && use.has("ops")) {
@@ -263,9 +972,9 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     src.ruenthai = "\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22";
     const R = rt.live;
     if (R) {
-      add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14)", dTh(R.range.from) + " \u2013 " + dTh(R.range.to), "\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E07 " + n(R.surveys) + " \u0E09\u0E1A\u0E31\u0E1A (1 Ref_Code = 1 \u0E09\u0E1A\u0E31\u0E1A \xB7 Ref_Code \u0E0B\u0E49\u0E33 " + n(R.duplicateRefs) + " \u0E41\u0E16\u0E27\u0E19\u0E31\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27) \xB7 \u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 (Car_Count) \u0E23\u0E27\u0E21 " + n(R.carsDeclared) + " \u0E04\u0E31\u0E19 \u2014 \u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E2B\u0E19\u0E48\u0E27\u0E22\u0E01\u0E31\u0E1A\u0E08\u0E33\u0E19\u0E27\u0E19\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \xB7 \u0E0A\u0E48\u0E2D\u0E07\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(R.carTypesFilled) + " \u0E0A\u0E48\u0E2D\u0E07, \u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(R.platesFilled) + " \u0E0A\u0E48\u0E2D\u0E07 (Car_Count \u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(R.rowsCarMismatch) + " \u0E09\u0E1A\u0E31\u0E1A) \xB7 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E08\u0E33\u0E19\u0E27\u0E19\u0E1C\u0E39\u0E49\u0E21\u0E35\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E15\u0E2D\u0E1A \u0E08\u0E36\u0E07\u0E04\u0E34\u0E14\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E15\u0E2D\u0E1A\u0E01\u0E25\u0E31\u0E1A\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 \u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E22\u0E2D\u0E14\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34", dTh(R.checkedAt));
-      add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14)", "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2B\u0E21\u0E27\u0E14 (\u0E2B\u0E19\u0E48\u0E27\u0E22: \u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \u0E22\u0E01\u0E40\u0E27\u0E49\u0E19\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E40\u0E1B\u0E47\u0E19\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01)", "\u0E01\u0E25\u0E38\u0E48\u0E21: " + topObj(R.byGroup, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49: " + topObj(R.bySubType, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16 (\u0E19\u0E31\u0E1A\u0E0A\u0E48\u0E2D\u0E07\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01): " + topObj(R.byCarType, 8, "\u0E0A\u0E48\u0E2D\u0E07") + " \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30\u0E01\u0E25\u0E49\u0E2D\u0E07 LPR (\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E15\u0E48\u0E2D\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E09\u0E1A\u0E31\u0E1A \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E04\u0E31\u0E19): " + topObj(R.byLpr, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E04\u0E13\u0E30/\u0E2A\u0E48\u0E27\u0E19\u0E07\u0E32\u0E19 (\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E41\u0E23\u0E01): " + topObj(R.byFaculty, 6, "\u0E09\u0E1A\u0E31\u0E1A"), dTh(R.checkedAt));
-    } else add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14" + (rt.liveErr ? " \u2014 \u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08: " + why(rt.liveErr) : "") + ")", dTh(rt.from) + " \u2013 " + dTh(rt.to), "\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E07\u0E40\u0E02\u0E49\u0E32\u0E21\u0E32 " + n(rt.total) + " \u0E09\u0E1A\u0E31\u0E1A \u2014 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E22\u0E2D\u0E14\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \xB7 \u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B\u0E44\u0E21\u0E48\u0E21\u0E35\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E32\u0E23\u0E41\u0E22\u0E01\u0E01\u0E25\u0E38\u0E48\u0E21", dTh(rt.checkedAt));
+      add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E2D\u0E48\u0E32\u0E19\u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07)", dTh(R.range.from) + " \u2013 " + dTh(R.range.to), "\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E07 " + n(R.surveys) + " \u0E09\u0E1A\u0E31\u0E1A (1 Ref_Code = 1 \u0E09\u0E1A\u0E31\u0E1A \xB7 Ref_Code \u0E0B\u0E49\u0E33 " + n(R.duplicateRefs) + " \u0E41\u0E16\u0E27\u0E19\u0E31\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27) \xB7 \u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 (Car_Count) \u0E23\u0E27\u0E21 " + n(R.carsDeclared) + " \u0E04\u0E31\u0E19 \u2014 \u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E2B\u0E19\u0E48\u0E27\u0E22\u0E01\u0E31\u0E1A\u0E08\u0E33\u0E19\u0E27\u0E19\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \xB7 \u0E0A\u0E48\u0E2D\u0E07\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(R.carTypesFilled) + " \u0E0A\u0E48\u0E2D\u0E07, \u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(R.platesFilled) + " \u0E0A\u0E48\u0E2D\u0E07 (Car_Count \u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01 " + n(R.rowsCarMismatch) + " \u0E09\u0E1A\u0E31\u0E1A) \xB7 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E08\u0E33\u0E19\u0E27\u0E19\u0E1C\u0E39\u0E49\u0E21\u0E35\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E15\u0E2D\u0E1A \u0E08\u0E36\u0E07\u0E04\u0E34\u0E14\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E15\u0E2D\u0E1A\u0E01\u0E25\u0E31\u0E1A\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 \u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E22\u0E2D\u0E14\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34", dTh(R.checkedAt));
+      add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E2D\u0E48\u0E32\u0E19\u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07)", "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2B\u0E21\u0E27\u0E14 (\u0E2B\u0E19\u0E48\u0E27\u0E22: \u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \u0E22\u0E01\u0E40\u0E27\u0E49\u0E19\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E40\u0E1B\u0E47\u0E19\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01)", "\u0E01\u0E25\u0E38\u0E48\u0E21: " + topObj(R.byGroup, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49: " + topObj(R.bySubType, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16 (\u0E19\u0E31\u0E1A\u0E0A\u0E48\u0E2D\u0E07\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E23\u0E16\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01): " + topObj(R.byCarType, 8, "\u0E0A\u0E48\u0E2D\u0E07") + " \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30\u0E01\u0E25\u0E49\u0E2D\u0E07 LPR (\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E15\u0E48\u0E2D\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08 \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E09\u0E1A\u0E31\u0E1A \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E04\u0E31\u0E19): " + topObj(R.byLpr, 8, "\u0E09\u0E1A\u0E31\u0E1A") + " \xB7 \u0E04\u0E13\u0E30/\u0E2A\u0E48\u0E27\u0E19\u0E07\u0E32\u0E19 (\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E41\u0E23\u0E01): " + topObj(R.byFaculty, 6, "\u0E09\u0E1A\u0E31\u0E1A"), dTh(R.checkedAt));
+    } else add("\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E23\u0E16\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22 (\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07" + (rt.liveErr ? " \u2014 \u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08: " + why(rt.liveErr) : "") + ")", dTh(rt.from) + " \u2013 " + dTh(rt.to), "\u0E41\u0E1A\u0E1A\u0E2A\u0E33\u0E23\u0E27\u0E08\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E07\u0E40\u0E02\u0E49\u0E32\u0E21\u0E32 " + n(rt.total) + " \u0E09\u0E1A\u0E31\u0E1A \u2014 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E22\u0E2D\u0E14\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \xB7 \u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B\u0E44\u0E21\u0E48\u0E21\u0E35\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E32\u0E23\u0E41\u0E22\u0E01\u0E01\u0E25\u0E38\u0E48\u0E21", dTh(rt.checkedAt));
   }
   [["cctv", c && c.monthly, "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", c && (LI.topics && LI.topics.cctv || c.readAt || c.checkedAt || c.updated), c && c.readAt && !c.snapshot], ["anywheel", aw && aw.monthly, "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel", aw && (LI.topics && LI.topics.anywheel || aw.readAt || aw.checkedAt), aw && !aw.snapshot], ["tram", tr && tr.monthly, "\u0E23\u0E16\u0E23\u0E32\u0E07\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E1E\u0E34\u0E40\u0E28\u0E29", tr && tr.updated]].forEach((x) => {
     if (!use.has(x[0]) || !x[1] || !x[1].length || x[1].some((r) => r.month === curM)) return;
@@ -274,7 +983,64 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
   const others = Object.keys(TOPICS).filter((k) => !use.has(k));
   if (others.length) L.push("\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E2D\u0E37\u0E48\u0E19\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E41\u0E19\u0E1A\u0E21\u0E32\u0E43\u0E19\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49 \u2014 \u0E16\u0E49\u0E32\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E16\u0E32\u0E21\u0E16\u0E36\u0E07 \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E16\u0E32\u0E21\u0E40\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E19\u0E31\u0E49\u0E19\u0E42\u0E14\u0E22\u0E15\u0E23\u0E07\u0E44\u0E14\u0E49): " + others.map((k) => ({ incidents: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C/\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", lostfound: "Lost & Found", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", anywheel: "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel", tram: "\u0E23\u0E16\u0E23\u0E32\u0E07", guard: "\u0E04\u0E27\u0E32\u0E21\u0E1E\u0E36\u0E07\u0E1E\u0E2D\u0E43\u0E08 \u0E23\u0E1B\u0E20.", vehicle: "\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30", ops: "\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14/\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30\u0E02\u0E2D\u0E07\u0E07\u0E32\u0E19/\u0E2D\u0E38\u0E1B\u0E01\u0E23\u0E13\u0E4C\u0E14\u0E31\u0E1A\u0E40\u0E1E\u0E25\u0E34\u0E07", ruenthai: "\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22" })[k]).join(", "));
   L.push("\u0E40\u0E21\u0E19\u0E39\u0E43\u0E19\u0E40\u0E27\u0E47\u0E1A\u0E19\u0E35\u0E49\u0E17\u0E35\u0E48\u0E41\u0E19\u0E30\u0E19\u0E33\u0E44\u0E14\u0E49 (\u0E40\u0E02\u0E35\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19 #\u0E23\u0E2B\u0E31\u0E2A \u0E40\u0E0A\u0E48\u0E19 #traffic \u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A\u0E08\u0E30\u0E17\u0E33\u0E40\u0E1B\u0E47\u0E19\u0E25\u0E34\u0E07\u0E01\u0E4C\u0E43\u0E2B\u0E49): " + NAV_HINTS.map((h) => h[0] + " #" + h[1]).join(" \xB7 "));
-  return { text: L.join("\n"), sources: Object.keys(src).map((k) => src[k]), topics: Object.keys(src), live: Object.keys(src).filter((k) => LI.topics && LI.topics[k]), snapshot: Object.keys(src).filter((k) => !(LI.topics && LI.topics[k])).map((k) => src[k]).concat(src.vehicle && LI.topics && LI.topics.vehicle ? ["\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 (\u0E1A\u0E38\u0E04\u0E25\u0E32\u0E01\u0E23 \u0E41\u0E25\u0E30\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32\u2013\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C)"] : []), asOf: asOfSeen.length ? asOfSeen.slice(0, 4).join(" \xB7 ") : dTh(String(X.generatedAt || stats && stats.generatedAt || "").slice(0, 16).replace("T", " ")) };
+  const trend = use.has("gate") && g && g.daily && g.monthly ? gateTrends(CMP, RM, g, RV) : null;
+  return { text: L.join("\n"), trend, gateNote: trend ? gateNote(CMP, RM, g, question || "", { prev: prevMonth(curM), m: span === 1 ? from : "", R: RV, label: rLabel, day: ctx && ctx.period === "today", today: TL.gate, todayTh: dTh(today), view: DL.gate, viewTh: DR && DR.label }) : "", sources: Object.keys(src).map((k) => src[k]), topics: Object.keys(src), live: Object.keys(src).filter((k) => LI.topics && LI.topics[k]), snapshot: Object.keys(src).filter((k) => !(LI.topics && LI.topics[k])).map((k) => src[k]).concat(src.vehicle && LI.topics && LI.topics.vehicle ? ["\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 (\u0E1A\u0E38\u0E04\u0E25\u0E32\u0E01\u0E23 \u0E41\u0E25\u0E30\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32\u2013\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C)"] : []), asOf: asOfSeen.length ? asOfSeen.slice(0, 4).join(" \xB7 ") : dTh(String(X.generatedAt || stats && stats.generatedAt || "").slice(0, 16).replace("T", " ")) };
+}
+function gateTrends(CMP, RM, g, RV) {
+  const out = [], put = (kind, gates, c) => {
+    if (c && c.state !== "none" && c.diff) out.push({ kind, gates, dir: Math.sign(c.diff) });
+  };
+  for (const kind of ["cars", "helmet"]) {
+    for (const R of g.monthly.map((r) => RM(r.month)).concat(RV || [])) {
+      const c = CMP.gate(R, kind);
+      put(kind, null, c);
+      if (c && c.sub) put(kind, c.sub.gates, c.sub.cmp);
+    }
+    for (const x of g.gates || []) put(kind, [x], CMP.gate(RM(g.daily[g.daily.length - 1].date.slice(0, 7)), kind, x));
+  }
+  return out;
+}
+function gateNote(CMP, RM, g, q, V) {
+  const has = g.monthly.map((r) => r.month), s = q.replace(/\s+/g, ""), nm = has.filter((x) => [TH, THF].some((L) => s.includes(L[+x.slice(5, 7) - 1]))).pop(), pv = /(?<!เทียบ|กับ|กว่า|จาก)เดือน(?:ก่อน|ที่แล้ว|ที่ผ่านมา)/.test(s) ? V.prev : "", cur = /เดือนนี้/.test(s);
+  if (V.today && !nm && !pv && !cur && (V.day || /วันนี้/.test(s))) return "\u2022 \u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + V.todayTh + ": " + V.today + "\n\u2022 \u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E40\u0E14\u0E35\u0E22\u0E27\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E49\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\n\u0E14\u0E39\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E44\u0E14\u0E49\u0E17\u0E35\u0E48 #gate";
+  if (V.view && !nm && !pv && !cur) return "\u2022 " + V.viewTh + ": " + V.view + "\n\u2022 \u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E14\u0E39\u0E19\u0E35\u0E49\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E49\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\n\u0E14\u0E39\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E44\u0E14\u0E49\u0E17\u0E35\u0E48 #gate";
+  const pick2 = [nm, pv, cur ? "" : V.m].filter((x) => x && has.includes(x))[0], many = !pick2 && !cur && V.R, m = pick2 || g.daily[g.daily.length - 1].date.slice(0, 7), R = many || RM(m), nmR = many ? V.label : mTh(m);
+  const rows = g.daily.filter((r) => r.date >= R.from && r.date <= R.to), only = /หมวก/.test(q) === /รถเข้า|รถยนต์|จักรยานยนต์|จยย/.test(q) ? "" : /หมวก/.test(q) ? "helmet" : "cars", out = [];
+  const names = [...new Set(gatesIn(q.replace(/ประตู\s*ที่\s*/g, "\u0E1B\u0E23\u0E30\u0E15\u0E39 ")))], by = MX.hasGates(rows), asked = by ? names.filter((x) => g.gates.includes(x)) : [];
+  for (const [k, nm2, u] of [["cars", "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32", "\u0E04\u0E31\u0E19"], ["helmet", "\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", "\u0E23\u0E32\u0E22"]]) {
+    if (only && only !== k) continue;
+    const line = (who, L, c) => {
+      const S = MX.gateSum(L, k);
+      out.push("\u2022 " + nm2 + who + " " + nmR + (S.days ? " \u0E23\u0E27\u0E21 " + (who && k === "cars" ? carQ(L, " ") : n(S.total) + " " + u) + " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(S, u) + " \u0E08\u0E32\u0E01 " + n(S.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : " \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 (\u0E0A\u0E48\u0E2D\u0E07\u0E27\u0E48\u0E32\u0E07\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)") + (c && c.code !== "nodata" ? " \u2014 " + MX.cmpSentence("", c, u + "/\u0E27\u0E31\u0E19").trim() : ""));
+    };
+    if (!by || !names.length) line("", rows, CMP.gate(R, k));
+    else asked.forEach((x) => line(" \u0E1B\u0E23\u0E30\u0E15\u0E39 " + x, MX.gateOnly(rows, g.gates, x), CMP.gate(R, k, x)));
+  }
+  if (names.length && !by) out.push("\u2022 \u0E1C\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E15\u0E2D\u0E19\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E41\u0E22\u0E01\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39");
+  if (by) names.filter((x) => !g.gates.includes(x)).forEach((x) => out.push("\u2022 \u0E1B\u0E23\u0E30\u0E15\u0E39 " + x + " \u0E44\u0E21\u0E48\u0E21\u0E35\u0E0A\u0E48\u0E2D\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E08\u0E36\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)"));
+  return out.join("\n") + "\n\u0E14\u0E39\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E44\u0E14\u0E49\u0E17\u0E35\u0E48 #gate";
+}
+var THAN = "\\s*(?:\u0E43\u0E19|\u0E02\u0E2D\u0E07)?\\s*(?:\u0E40\u0E14\u0E37\u0E2D\u0E19|\u0E0A\u0E48\u0E27\u0E07|\u0E1B\u0E35|" + TH.map((m) => m.replace(/\./g, "\\.")).join("|") + "|" + THF.join("|") + ")";
+var UP_RX = new RegExp("\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19|\u0E2A\u0E39\u0E07\u0E02\u0E36\u0E49\u0E19|\u0E21\u0E32\u0E01\u0E02\u0E36\u0E49\u0E19|(?:\u0E21\u0E32\u0E01|\u0E2A\u0E39\u0E07)\u0E01\u0E27\u0E48\u0E32" + THAN);
+var DOWN_RX = new RegExp("\u0E25\u0E14\u0E25\u0E07|\u0E15\u0E48\u0E33\u0E25\u0E07|\u0E19\u0E49\u0E2D\u0E22\u0E25\u0E07|(?:\u0E19\u0E49\u0E2D\u0E22|\u0E15\u0E48\u0E33)\u0E01\u0E27\u0E48\u0E32" + THAN);
+var HEDGE_RX = /ยังไม่สรุป|ยังสรุป[^\n]{0,24}ไม่ได้|สรุปไม่ได้|เทียบ[^\n]{0,16}ไม่ได้|ยังไม่พอให้สรุป/;
+var gatesIn = (s) => [...s.matchAll(/ประตู\s*((?:\d+(?:\s*(?:,|และ|กับ|\/)\s*(?:ประตู\s*)?(?=\d))?)+)/g)].flatMap((m) => m[1].match(/\d+/g));
+function trendOk(reply, facts, shownTopics) {
+  if (!facts || !facts.trend || !shownTopics.includes("gate")) return true;
+  return String(reply).split(/[\n•|]|(?<=[!?]|(?<!\.[ก-ฮ])\.)\s|\s·\s/).every((s) => {
+    const up = UP_RX.test(s), down = DOWN_RX.test(s);
+    if (!(up || down) || HEDGE_RX.test(s) || !/รถเข้า|รถยนต์|จักรยานยนต์|จยย|คัน|หมวก|ประตู/.test(s)) return true;
+    const kind = /หมวก|ราย/.test(s) ? "helmet" : "cars", G = [...new Set(gatesIn(s))].sort(), dir = up && down ? 0 : up ? 1 : -1, has = (list) => facts.trend.some((t) => t.kind === kind && t.dir === dir && String(t.gates || "") === String(list || ""));
+    return has(G) || G.length > 1 && G.every((x) => has([x]));
+  });
+}
+function directionOk(reply, factsText) {
+  const pairs = (t) => {
+    const o = { "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19": /* @__PURE__ */ new Set(), "\u0E25\u0E14\u0E25\u0E07": /* @__PURE__ */ new Set() };
+    for (const m of String(t).matchAll(/(เพิ่มขึ้น|ลดลง)([^\n·|]{0,40})/g)) for (const x of m[2].match(/\d[\d,]*(?:\.\d+)?/g) || []) o[m[1]].add(x.replace(/,/g, ""));
+    return o;
+  }, R = pairs(reply), F = pairs(factsText);
+  return [["\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19", "\u0E25\u0E14\u0E25\u0E07"], ["\u0E25\u0E14\u0E25\u0E07", "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19"]].every(([a, b]) => [...R[a]].every((x) => F[a].has(x) || !F[b].has(x)));
 }
 var MONTH_RX = "(?:" + TH.map((m) => m.replace(/\./g, "\\.")).join("|") + "|" + THF.join("|") + ")";
 function numbersOk(reply, factsText, question) {
@@ -340,16 +1106,19 @@ function monthOfQuestion(q, nowMs) {
   }
   return "";
 }
+var RANGE_ROUTES = ["traffic", "gate", "lostfound", "cctv"];
 function actionsFor(topics, q, ctx, nowMs) {
-  const m = monthOfQuestion(q, nowMs), from = m ? m + "-01" : ctx && isMonth(ctx.from) ? ctx.from + "-01" : "", to = m ? lastDay(m) : ctx && isMonth(ctx.to) ? lastDay(ctx.to) : "", out = [], seen = {};
-  topics.forEach((t) => (ACTION_ROUTES[t] || []).forEach((a) => {
+  const today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), t = String(q || ""), m = monthOfQuestion(q, nowMs), day = /วันนี้/.test(t) || !m && ctx && ctx.period === "today", out = [], seen = {};
+  const V = day || m ? null : dayRange(ctx, today), from = day ? today : m ? m + "-01" : V ? V.from : ctx && isMonth(ctx.from) ? ctx.from + "-01" : "", to = day ? today : m ? lastDay(m) : V ? V.to : ctx && isMonth(ctx.to) ? lastDay(ctx.to) : "", year = !day && !m && ctx && ctx.period === "year";
+  topics.forEach((k) => (ACTION_ROUTES[k] || []).forEach((a) => {
     if (seen[a[0]]) return;
     seen[a[0]] = 1;
     const o = { route: a[0], label: a[1] };
-    if (a[0] === "traffic" && from && to) {
+    if (RANGE_ROUTES.includes(a[0]) && from && to) {
       o.from = from;
-      o.to = to;
-      o.label += " " + (from.slice(0, 7) === to.slice(0, 7) ? mTh(from.slice(0, 7)) : mTh(from.slice(0, 7)) + " \u2013 " + mTh(to.slice(0, 7)));
+      o.to = to > today && from <= today ? today : to;
+      if (year) o.cmp = "year";
+      o.label += " " + (day ? "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : V ? V.label : from.slice(0, 7) === to.slice(0, 7) ? mTh(from.slice(0, 7)) : mTh(from.slice(0, 7)) + " \u2013 " + mTh(to.slice(0, 7)));
     }
     out.push(o);
   }));
@@ -371,10 +1140,11 @@ function evidenceFor(topics, stats, extra, liveInfo) {
     ops: X.opsCheck && X.opsCheck.checkedAt,
     ruenthai: X.ruenthaiSurvey && (X.ruenthaiSurvey.updated || X.ruenthaiSurvey.checkedAt)
   };
+  const lfD = M.lostfound && M.lostfound.daily || [], upTo = { incidents: X.incidentsDaily && X.incidentsDaily.lastEntry, lostfound: lfD.length ? lfD[lfD.length - 1].date : X.lostfoundDaily && X.lostfoundDaily.lastEntry, gate: M.gate && M.gate.range && M.gate.range.to, cctv: M.cctv && M.cctv.updated, anywheel: X.anywheel && X.anywheel.lastDate };
   return topics.map((t) => {
     const p = EV_PART[t], st = p && LI.stale && LI.stale[p];
     if (st) return { topic: t, name: EV_NAME[t], freshness: "stale", at: d(st.at), text: "\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E40\u0E21\u0E37\u0E48\u0E2D " + d(st.at) + " \xB7 \u0E23\u0E2D\u0E1A\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08" };
-    if (LI.topics && LI.topics[t]) return { topic: t, name: EV_NAME[t], freshness: "live", at: d(LI.topics[t]), text: "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14 \xB7 \u0E2D\u0E48\u0E32\u0E19\u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E40\u0E21\u0E37\u0E48\u0E2D " + d(LI.topics[t]) + (t === "vehicle" ? " (\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32\u2013\u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E2D\u0E37\u0E48\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B)" : "") };
+    if (LI.topics && LI.topics[t]) return { topic: t, name: EV_NAME[t], freshness: "live", at: d(LI.topics[t]), text: "\u0E23\u0E30\u0E1A\u0E1A\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E21\u0E37\u0E48\u0E2D " + d(LI.topics[t]) + (upTo[t] ? " \xB7 \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E16\u0E36\u0E07 " + dTh(String(upTo[t]).slice(0, 10)) : "") + (t === "vehicle" ? " (\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32\u2013\u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C \u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E2D\u0E37\u0E48\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B)" : "") };
     return { topic: t, name: EV_NAME[t], freshness: "snapshot", at: d(snapAt[t]), text: "\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B" + (snapAt[t] ? " (\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E16\u0E36\u0E07 " + d(snapAt[t]) + ")" : "") + (p && LI.errors && (LI.errors[p] || t === "lostfound" && LI.errors.lostfound) ? " \u2014 \u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08" : "") };
   });
 }
@@ -398,35 +1168,37 @@ function summarize(stats, extra, ctx, nowMs, liveInfo) {
   const M = stats && stats.modules || {}, X = extra || {}, today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), curM = today.slice(0, 7);
   const from = ctx && isMonth(ctx.from) ? ctx.from : curM, to = ctx && isMonth(ctx.to) ? ctx.to : from, inR = (m) => m >= from && m <= to;
   const label = from === to ? mTh(from) : mTh(from) + " \u2013 " + mTh(to), span = +to.slice(0, 4) * 12 + +to.slice(5, 7) - (+from.slice(0, 4) * 12 + +from.slice(5, 7)) + 1;
-  const shift = (m, k) => {
-    const t = +m.slice(0, 4) * 12 + +m.slice(5, 7) - 1 - k;
-    return Math.floor(t / 12) + "-" + String(t % 12 + 1).padStart(2, "0");
-  };
-  const pFrom = shift(from, span), pTo = shift(to, span), inP = (m) => m >= pFrom && m <= pTo, pLabel = pFrom === pTo ? mTh(pFrom) : mTh(pFrom) + " \u2013 " + mTh(pTo), partial = to >= curM ? " (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E40\u0E14\u0E37\u0E2D\u0E19)" : "";
+  const partial = to >= curM ? " (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E40\u0E14\u0E37\u0E2D\u0E19)" : "", R = { from: from + "-01", to: to >= curM ? today : lastDay(to), n: ctx && ctx.period === "year" ? 12 : span }, CMP = comparers(stats, extra, liveInfo, today), cmp = (name, c, unit) => c ? " \xB7 " + MX.cmpSentence(name, c, unit) : "";
+  const V = dayRange(ctx, today);
+  if (V || ctx && ctx.period === "today") {
+    const TL = V ? dayLines(stats, extra, liveInfo, today, V.from, V.to) : todayLines(stats, extra, liveInfo, today), lb = V ? V.label : "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), P = [["incidents", "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C"], ["lostfound", "Lost & Found"], ["gate", "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32/\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22"]].filter((x) => TL[x[0]]).map((x) => ({ topic: x[0], text: x[1] + " " + lb + ": " + TL[x[0]] }));
+    return { label: lb, points: P, evidence: evidenceFor(P.map((x) => x.topic), stats, extra, liveInfo) };
+  }
   const pts = [], tot = (r) => Object.keys(r.byType || {}).reduce((a, k) => a + r.byType[k], 0);
   const inc = M.incidents;
   if (inc && inc.monthly) {
-    const rr = inc.monthly.filter((r) => inR(r.month)), pp = inc.monthly.filter((r) => inP(r.month)), byT = {};
+    const rr = inc.monthly.filter((r) => inR(r.month)), byT = {};
     rr.forEach((r) => Object.keys(r.byType).forEach((k) => {
       byT[k] = (byT[k] || 0) + r.byType[k];
     }));
     const all = sum(rr, tot), acc = Object.keys(byT).filter((k) => /อุบัติเหตุ/.test(k)).reduce((a, k) => a + byT[k], 0), top = Object.keys(byT).sort((a, b) => byT[b] - byT[a] || (a < b ? -1 : 1)).slice(0, 3);
     if (rr.length) {
-      pts.push({ topic: "incidents", text: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C " + label + partial + ": \u0E23\u0E27\u0E21 " + n(all) + " \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C (\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38 " + n(acc) + ")" + (pp.length === span ? " \xB7 \u0E40\u0E17\u0E35\u0E22\u0E1A " + pLabel + " " + delta(all, sum(pp, tot)) : " \xB7 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E04\u0E23\u0E1A\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E40\u0E17\u0E35\u0E22\u0E1A") });
+      pts.push({ topic: "incidents", text: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C " + label + partial + ": \u0E23\u0E27\u0E21 " + n(all) + " \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C (\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38 " + n(acc) + ")" + cmp("\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", CMP.inc(R), "\u0E04\u0E23\u0E31\u0E49\u0E07") });
       if (top.length) pts.push({ topic: "incidents", text: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E17\u0E35\u0E48\u0E1E\u0E1A\u0E21\u0E32\u0E01\u0E2A\u0E38\u0E14: " + top.map((k, i) => i + 1 + ". " + k + " (" + n(byT[k]) + ")").join(" \xB7 ") });
     } else pts.push({ topic: "incidents", text: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C " + label + ": \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49" });
   }
   const lf = M.lostfound;
   if (lf && lf.monthly) {
     const rr = lf.monthly.filter((r) => inR(r.month)), g = (k) => sum(rr, (r) => r.byType[k]);
-    if (rr.length) pts.push({ topic: "lostfound", text: "Lost & Found " + label + ": \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(g("\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22")) + " \xB7 \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(g("\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07")) + " \xB7 \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(g("\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19")) + " \u0E09\u0E1A\u0E31\u0E1A" });
+    if (rr.length) pts.push({ topic: "lostfound", text: "Lost & Found " + label + ": \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(g("\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22")) + " \xB7 \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(g("\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07")) + " \xB7 \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(g("\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19")) + " \u0E09\u0E1A\u0E31\u0E1A" + cmp("\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22", CMP.lost(R), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23") });
   }
   const gt = M.gate;
-  if (gt && gt.monthly) {
-    const rr = gt.monthly.filter((r) => inR(r.month)), pp = gt.monthly.filter((r) => inP(r.month));
-    if (rr.length) {
-      const days = sum(rr, (r) => r.days), nh = sum(rr, (r) => r.noHelmet), pd = sum(pp, (r) => r.days), pnh = sum(pp, (r) => r.noHelmet);
-      pts.push({ topic: "gate", text: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + label + " (" + n(days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25): \u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + n(sum(rr, (r) => r.cars)) + " \xB7 \u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + n(sum(rr, (r) => r.motorcycles)) + " \xB7 \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + n(nh) + " \u0E23\u0E32\u0E22 (\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + n(Math.round(nh / Math.max(1, days))) + "/\u0E27\u0E31\u0E19" + (pp.length && pd ? " \u0E40\u0E17\u0E35\u0E22\u0E1A " + pLabel + " " + n(Math.round(pnh / pd)) + "/\u0E27\u0E31\u0E19" : "") + ")" });
+  if (gt && gt.daily) {
+    const rows = gt.daily.filter((r) => r.date >= R.from && r.date <= R.to);
+    if (rows.length) {
+      const a = MX.gateSum(rows, "cars"), h = MX.gateSum(rows, "helmet");
+      const sc = MX.scopeTxt(rows, gt.gates);
+      pts.push({ topic: "gate", text: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + label + ": " + carQ(rows, " \xB7 ") + (a.days ? " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(a, "\u0E04\u0E31\u0E19") : "") + " \xB7 \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(h, "\u0E23\u0E32\u0E22") + (h.days ? " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(h, "\u0E23\u0E32\u0E22") : "") + " \xB7 \u0E08\u0E32\u0E01 " + n(a.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" + (h.days !== a.days ? " (\u0E2B\u0E21\u0E27\u0E01 " + n(h.days) + " \u0E27\u0E31\u0E19)" : "") + (sc ? " \xB7 " + sc : "") + cmp("\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32", CMP.gate(R, "cars"), "\u0E04\u0E31\u0E19/\u0E27\u0E31\u0E19") + cmp("\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", CMP.gate(R, "helmet"), "\u0E23\u0E32\u0E22/\u0E27\u0E31\u0E19") });
     }
   }
   const aw = X.anywheel;
@@ -450,7 +1222,7 @@ var Err = class extends Error {
     this.extra = extra;
   }
 };
-var WORKER_REV = "r14.5";
+var WORKER_REV = "r15.4";
 var SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin", "x-hub-rev": WORKER_REV };
 var redact = (t) => String(t == null ? "" : t).replace(/https?:\/\/[^\s'")]+/g, "<url>").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "<email>").replace(/[A-Za-z0-9_-]{24,}/g, "<id>").replace(/\d{6,}/g, "<n>");
 var DIAG_ROUTES = /* @__PURE__ */ new Set(["/api/stats", "/api/data", "/api/img", "/api/chat", "/api/me", "/api/login", "/api/logout", "/api/roster", "/api/health", "/api/relay"]);
@@ -554,12 +1326,16 @@ function network(request, env) {
   const a = ipNum(ip);
   return { mode: a && list.some((c) => c.bits === a.bits && a.n >> c.shift === c.net) ? "ok" : "denied", ip };
 }
+var LF_YEARS = {
+  lfYear: "1811117659"
+  // รายการ พ.ศ. 2569 (ปัจจุบัน)
+};
 var SOURCES = (env) => ({
   staff: [env.SHEET_MAIN, "1850713009"],
   incidents: [env.SHEET_MAIN, "480256005"],
   gate: [env.SHEET_MAIN, "659712341"],
   lostfound: [env.SHEET_LF, "2074352966"],
-  lfYear: [env.SHEET_LF, "1811117659"],
+  ...Object.fromEntries(Object.entries(LF_YEARS).map(([k, gid]) => [k, [env.SHEET_LF, gid]])),
   areaPhotos: [env.SHEET_OPS, "1509680619"],
   radio: [env.SHEET_OPS, "1354124607"],
   events: [env.SHEET_EVENTS, "0"],
@@ -660,7 +1436,7 @@ function cctvDT(v) {
 function cctvAggregate(t) {
   const H = t.head.map((h) => str(h)), ix = (n2) => H.indexOf(n2), iRef = ix("refCode"), iTs = ix("timestamp"), iReq = ix("requesterType"), iSt = ix("status"), iFp = ix("\u0E1E\u0E1A\u0E20\u0E32\u0E1E/\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E20\u0E32\u0E1E"), iFf = ix("footageFound"), iVen = ix("venue");
   if (iRef < 0 || iTs < 0 || iSt < 0) throw new Err(502, "source-schema", { missing: ["refCode", "timestamp", "status"].filter((n2) => ix(n2) < 0) });
-  const g = (r, i) => i >= 0 ? str(r[i]) : "", q = { rowsTotal: 0, noRef: 0, duplicateRef: 0, dateFromRef: 0, noDate: 0 }, seen = /* @__PURE__ */ new Set(), M = {}, all = { count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {} };
+  const g = (r, i) => i >= 0 ? str(r[i]) : "", q = { rowsTotal: 0, noRef: 0, duplicateRef: 0, dateFromRef: 0, noDate: 0 }, seen = /* @__PURE__ */ new Set(), M = {}, D = {}, all = { count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {} };
   const inc = (o, k) => {
     o[k] = (o[k] || 0) + 1;
   };
@@ -702,13 +1478,14 @@ function cctvAggregate(t) {
     const mk = dt.slice(0, 7);
     add(M[mk] || (M[mk] = { month: mk, count: 0, byStatus: {}, footage: {}, byRequester: {}, byUnit: {} }));
     if (dt > last) last = dt;
+    D[dt.slice(0, 10)] = (D[dt.slice(0, 10)] || 0) + 1;
   });
   if (!all.count) throw new Err(502, "source-schema");
   const monthly = Object.keys(M).sort().map((k) => M[k]);
   ["MLC", "LA", "PMH"].forEach((u) => {
     if (!all.byUnit[u]) all.byUnit[u] = 0;
   });
-  return { total: all.count, byStatus: all.byStatus, footage: all.footage, byRequester: all.byRequester, byUnit: all.byUnit, monthly, updated: last, range: { from: monthly.length ? monthly[0].month : "", to: monthly.length ? monthly[monthly.length - 1].month : "" }, quality: q };
+  return { total: all.count, byStatus: all.byStatus, footage: all.footage, byRequester: all.byRequester, byUnit: all.byUnit, monthly, daily: Object.keys(D).sort().map((d) => ({ date: d, count: D[d] })), updated: last, range: { from: monthly.length ? monthly[0].month : "", to: monthly.length ? monthly[monthly.length - 1].month : "" }, quality: q };
 }
 function awAggregate(t) {
   const ix = {};
@@ -970,7 +1747,11 @@ async function readTable(env, key, deps, mk, cfg) {
     }
     rows = parseCsv(body);
   }
-  if (!rows.length) throw new Err(502, "source-schema");
+  if (!rows.length) {
+    const x = new Err(502, "source-schema");
+    x.empty = true;
+    throw x;
+  }
   const t = { head: rows[0].map(str), rows: rows.slice(1).filter((x) => x.some((c) => str(c) !== "")), at: deps.now() };
   memo.set(mk, t);
   return t;
@@ -999,6 +1780,16 @@ function normDT(s, mdy) {
   if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31) return "";
   if (+y > 2400) y = String(+y - 543);
   return y + "-" + mo.padStart(2, "0") + "-" + d.padStart(2, "0") + (m[4] ? " " + m[4].padStart(2, "0") + ":" + m[5] : "");
+}
+function dateOrder(vals) {
+  let first = 0, second = 0;
+  vals.forEach((v) => {
+    const m = /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(str(v));
+    if (!m) return;
+    if (+m[1] > 12) first++;
+    if (+m[2] > 12) second++;
+  });
+  return first && second ? "mixed" : second ? "mdy" : first ? "dmy" : "";
 }
 var driveId = (u) => {
   const m = /(?:\/d\/|[?&]id=)([-\w]{20,})/.exec(str(u));
@@ -1259,6 +2050,54 @@ async function login(request, env, deps, net) {
   ]);
   return json({ ok: true, user: { name: me.name, unit: me.unit, role } }, 200, { "set-cookie": setCookie(tok, hours * 3600) });
 }
+var lfRows = (nw) => pick(nw, { at: "Timestamp", ref: "RefCode", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30" }, ["ref", "type"]).map((r) => {
+  const m = /^.{4}(\d{2})(\d{2})(\d{2})/.exec(r.ref || "");
+  return { ...r, d: m ? normDT("20" + m[1] + "-" + m[2] + "-" + m[3]).slice(0, 10) : "" };
+});
+function lfMerge(tabs, nw) {
+  const N = nw ? lfRows(nw) : [], newFrom = N.reduce((a, r) => {
+    const d = normDT(r.at).slice(0, 10);
+    return d && (!a || d < a) ? d : a;
+  }, ""), years = {}, rows = [], inTab = {}, noRef = {}, empty = {};
+  let noYear = 0;
+  const put = (y, source, r) => {
+    const o = years[y] = years[y] || { year: y, source, rows: 0, ...empty[y] ? { tab: "empty" } : {} };
+    o.rows++;
+    rows.push({ d: r.d, type: r.type, status: r.status });
+    return o;
+  }, beY = (d) => String(+d.slice(0, 4) + 543);
+  tabs.forEach(({ be, t }) => {
+    if (!t.rows.length) {
+      if (!newFrom || newFrom > +be - 543 + "-01-01") throw new Err(502, "source-empty");
+      empty[be] = true;
+      return;
+    }
+    const byRef = t.head.includes("\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07");
+    pick(t, { date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30", be: "\u0E1B\u0E35 \u0E1E.\u0E28.", ref: "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07" }, ["date", "type", "status"]).forEach((r) => {
+      r.d = normDT(r.date).slice(0, 10);
+      if (!r.d) return;
+      const y = (/(\d{4})/.exec(r.be || "") || [])[1] || beY(r.d);
+      if (!byRef) noRef[y] = true;
+      else if (r.ref) inTab[r.ref] = (inTab[r.ref] || 0) + 1;
+      put(y, "tab", r);
+    });
+  });
+  N.forEach((r) => {
+    if (!r.d) {
+      if (r.ref) noYear++;
+      return;
+    }
+    if (inTab[r.ref] > 0) {
+      inTab[r.ref]--;
+      return;
+    }
+    const y = beY(r.d);
+    if (noRef[y]) return;
+    const o = put(y, "LF_New", r);
+    if (o.source === "tab") o.added = (o.added || 0) + 1;
+  });
+  return { rows, years: Object.keys(years).sort().map((y) => years[y]), noYear, newFrom };
+}
 var mapSt = { "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27": "returned", "\u0E0A\u0E48\u0E27\u0E22\u0E2B\u0E32\u0E41\u0E25\u0E49\u0E27\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E1E\u0E1A": "searching", "\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E32\u0E23\u0E31\u0E1A\u0E04\u0E37\u0E19": "unclaimed", "\u0E23\u0E2D\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23": "waiting" };
 var STATS_SCOPES = { cctv: ["cctv"], all: ["incidents", "lostfound", "lostfoundYear", "gate", "studentMoto", "ruenthai", "anywheel", "cctv"], core: ["incidents", "lostfound", "lostfoundYear", "gate"], inc: ["incidents"], rest: ["lostfound", "lostfoundYear", "gate"], private: ["studentMoto", "ruenthai"], aw: ["anywheel"] };
 var LKG_MAX = 7 * 864e5;
@@ -1313,12 +2152,13 @@ async function liveStats(env, deps, scope) {
       const k = r.date + "|" + r.type;
       (daily[k] = daily[k] || { date: r.date, type: r.type, count: 0, injured: 0 }).count++;
       daily[k].injured += n2;
+      if (r.injured == null && r.hasInjured === "\u0E21\u0E35") daily[k].unk = (daily[k].unk || 0) + 1;
       if (r.date > last) last = r.date;
       if (r.rec > lastRec) lastRec = r.rec;
     });
     const months = Object.keys(mon).sort();
     out.incidents = { total: rows.length, injuredTotal: inj, byType: Object.values(by), monthly: months.map((m) => ({ month: m, byType: mon[m] })), range: { from: rows.reduce((a, r) => r.date < a ? r.date : a, "9999"), to: last }, updated: lastRec || last };
-    out.incidentsDaily = { rows: Object.values(daily).sort((a, b) => a.date + a.type < b.date + b.type ? -1 : 1), checkedAt: rd, lastEntry: last, lastRecordedAt: lastRec, complete: true, source: "\u0E10\u0E32\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E07\u0E32\u0E19\u0E08\u0E23\u0E32\u0E08\u0E23 \u2192 \u0E23\u0E32\u0E22\u0E07\u0E32\u0E19\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E1C\u0E48\u0E32\u0E19\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25)" };
+    out.incidentsDaily = { rows: Object.values(daily).sort((a, b) => a.date + a.type < b.date + b.type ? -1 : 1), checkedAt: rd, lastEntry: last, lastRecordedAt: lastRec, complete: true, source: "\u0E10\u0E32\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E07\u0E32\u0E19\u0E08\u0E23\u0E32\u0E08\u0E23 \u2192 \u0E23\u0E32\u0E22\u0E07\u0E32\u0E19\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C (\u0E2D\u0E48\u0E32\u0E19\u0E1C\u0E48\u0E32\u0E19\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25)" };
     return at;
   };
   P.lostfound = async (out) => {
@@ -1332,40 +2172,77 @@ async function liveStats(env, deps, scope) {
       if (r.d > last) last = r.d;
     });
     const ds = Object.keys(day).sort();
-    out.lostfoundDaily = { from: ds[0] || "", rows: ds.map((d) => day[d]), checkedAt: rd, lastEntry: last.slice(0, 10), lastRecordedAt: last, complete: true, source: "Sheet \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 \u2192 LF_New (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E1C\u0E48\u0E32\u0E19\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25)" };
+    out.lostfoundDaily = { from: ds[0] || "", rows: ds.map((d) => day[d]), checkedAt: rd, lastEntry: last.slice(0, 10), lastRecordedAt: last, complete: true, source: "Sheet \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 \u2192 LF_New (\u0E2D\u0E48\u0E32\u0E19\u0E1C\u0E48\u0E32\u0E19\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25)" };
     return t.at;
   };
   P.lostfoundYear = async (out) => {
-    const ty = await table(env, "lfYear", deps), rd = bkk(ty.at), rows = pick(ty, { date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30" }, ["date", "type", "status"]).map((r) => ({ m: normDT(r.date).slice(0, 7), type: r.type || "(\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17)", status: r.status })).filter((r) => r.m);
-    const byType = {}, byStatus = {}, mon = {}, st = {};
+    let fillErr = "", nw = null;
+    const keys = Object.keys(LF_YEARS);
+    const [tabs] = await Promise.all([
+      Promise.all(keys.map((k) => table(env, k, deps).catch((e) => {
+        if (e && e.empty) return { head: [], rows: [], at: deps.now() };
+        throw e;
+      }))),
+      table(env, "lostfound", deps).then((t) => {
+        nw = t;
+      }, (e) => {
+        fillErr = e instanceof Err ? e.code : "internal";
+      })
+    ]);
+    try {
+      if (nw) lfRows(nw);
+    } catch (e) {
+      nw = null;
+      fillErr = e.code;
+    }
+    const { rows, years, noYear, newFrom } = lfMerge(tabs.map((t, i) => ({ be: (/^lfYear(\d{4})$/.exec(keys[i]) || [])[1] || "2569", t })), nw), at = Math.min(...tabs.map((t) => t.at), ...nw ? [nw.at] : []);
+    const rd = bkk(at), byType = {}, byStatus = {}, mon = {}, st = {}, day = {};
     let last = "";
-    rows.forEach((r) => {
+    rows.forEach((x) => {
+      const r = { m: x.d.slice(0, 7), d: x.d, type: x.type || "(\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17)", status: x.status };
       byType[r.type] = (byType[r.type] || 0) + 1;
       const s = r.status || "(\u0E27\u0E48\u0E32\u0E07)";
       byStatus[s] = (byStatus[s] || 0) + 1;
       (mon[r.m] = mon[r.m] || {})[r.type] = (mon[r.m][r.type] || 0) + 1;
+      const dd = day[r.d] = day[r.d] || { date: r.d, lost: 0, found: 0 };
+      if (r.type === "\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22") dd.lost++;
+      else if (r.type === "\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07") dd.found++;
       const o = st[r.m] = st[r.m] || { month: r.m, returned: 0, searching: 0, unclaimed: 0, waiting: 0, blank: 0 };
       o[mapSt[r.status] || "blank"]++;
       if (r.m > last) last = r.m;
     });
     const months = Object.keys(mon).sort();
-    out.lostfound = { total: rows.length, byType, byStatus, returned: byStatus["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27"] || 0, monthly: months.map((m) => ({ month: m, byType: mon[m] })), range: { from: months[0] || "", to: last }, updated: rd, readAt: rd };
+    out.lostfound = { total: rows.length, byType, byStatus, returned: byStatus["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27"] || 0, monthly: months.map((m) => ({ month: m, byType: mon[m] })), daily: Object.keys(day).sort().map((d) => day[d]), years, quality: { noYear, fillErr, newFrom }, range: { from: months[0] || "", to: last }, updated: rd, readAt: rd };
     out.lostfoundStatus = { monthly: months.map((m) => st[m]), total: rows.length };
-    return ty.at;
+    return at;
   };
   P.gate = async (out) => {
     const t = await table(env, "gate", deps), di = t.head.indexOf("\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E2D\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25"), ri = t.head.indexOf("\u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E02\u0E49\u0E32\u0E23\u0E30\u0E1A\u0E1A");
     if (di < 0) throw new Err(502, "source-schema");
     const cols = (p) => t.head.map((h, i) => h.startsWith(p) ? i : -1).filter((i) => i >= 0), C = cols("\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C \u0E1B\u0E23\u0E30\u0E15\u0E39"), M = cols("\u0E21\u0E2D\u0E44\u0E0B\u0E04\u0E4C \u0E1B\u0E23\u0E30\u0E15\u0E39"), N = cols("\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 \u0E1B\u0E23\u0E30\u0E15\u0E39");
     if (!C.length || !M.length || !N.length) throw new Err(502, "source-schema");
-    const sum2 = (r, ix) => ix.reduce((a, i) => a + (+str(r[i]).replace(/,/g, "") || 0), 0), day = {};
+    const val = (r, i) => {
+      const x = str(r[i]).replace(/,/g, "");
+      return /^\d+(\.\d+)?$/.test(x) ? +x : null;
+    }, sum2 = (r, ix) => ix.reduce((a, i) => a + (val(r, i) || 0), 0), blankDay = [], ALL = [...C, ...M, ...N], Q = { blanks: 0, texts: 0 }, gname = (i) => (/ประตู\s*(.+)$/.exec(t.head[i]) || [])[1] || String(i), gates = [...new Set([...C, ...M, ...N].map(gname))].sort(), per = (r, ix) => gates.map((g) => {
+      const i = ix.find((x) => gname(x) === g);
+      return i == null ? null : val(r, i);
+    }), day = {}, seen = {}, order = ri < 0 ? "" : dateOrder(t.rows.map((r) => r[ri]));
     let rec = "";
     t.rows.forEach((r) => {
       const d = normDT(r[di]).slice(0, 10);
       if (!d || d === "2026-09-16" || d === "2026-09-17") return;
-      day[d] = { date: d, cars: sum2(r, C), motorcycles: sum2(r, M), noHelmet: sum2(r, N) };
-      const x = ri < 0 ? "" : normDT(r[ri]);
+      const none = ALL.filter((i) => val(r, i) == null);
+      if (none.length === ALL.length) {
+        blankDay.push(d);
+        return;
+      }
+      Q.blanks += none.length;
+      Q.texts += none.filter((i) => str(r[i]) !== "").length;
+      day[d] = { date: d, cars: sum2(r, C), motorcycles: sum2(r, M), noHelmet: sum2(r, N), c: per(r, C), m: per(r, M), h: per(r, N) };
+      const x = ri < 0 || order === "mixed" ? "" : normDT(r[ri], order === "mdy");
       if (x > rec) rec = x;
+      (seen[d] = seen[d] || []).push({ rec: x, cars: day[d].cars, motorcycles: day[d].motorcycles, noHelmet: day[d].noHelmet, c: day[d].c, m: day[d].m, h: day[d].h });
     });
     const daily = Object.keys(day).sort().map((d) => day[d]), mon = {};
     daily.forEach((d) => {
@@ -1376,7 +2253,8 @@ async function liveStats(env, deps, scope) {
       o.noHelmet += d.noHelmet;
     });
     if (!daily.length) throw new Err(502, "source-schema");
-    out.gate = { daily, monthly: Object.values(mon), days: daily.length, totals: daily.reduce((a, d) => ({ cars: a.cars + d.cars, motorcycles: a.motorcycles + d.motorcycles, noHelmet: a.noHelmet + d.noHelmet }), { cars: 0, motorcycles: 0, noHelmet: 0 }), range: { from: daily[0].date, to: daily[daily.length - 1].date }, updated: rec || daily[daily.length - 1].date, readAt: bkk(t.at) };
+    const dups = Object.keys(seen).filter((d) => seen[d].length > 1).sort();
+    out.gate = { gates, quality: { duplicateDates: dups, duplicates: dups.map((d) => ({ date: d, rows: seen[d].map((r, i) => ({ ...r, used: i === seen[d].length - 1 })) })), blankDates: blankDay.filter((d) => !day[d]).sort(), blankCells: Q.blanks, textCells: Q.texts }, daily, monthly: Object.values(mon), days: daily.length, totals: daily.reduce((a, d) => ({ cars: a.cars + d.cars, motorcycles: a.motorcycles + d.motorcycles, noHelmet: a.noHelmet + d.noHelmet }), { cars: 0, motorcycles: 0, noHelmet: 0 }), range: { from: daily[0].date, to: daily[daily.length - 1].date }, updated: rec || daily[daily.length - 1].date, readAt: bkk(t.at) };
     return t.at;
   };
   P.studentMoto = async (out) => {
@@ -1388,7 +2266,7 @@ async function liveStats(env, deps, scope) {
     const t = await table(env, "cctv", deps), a = cctvAggregate(t), q = a.quality;
     out.cctv = {
       status: "connected",
-      source: "Sheet \u201CCCTV Request System - \u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E21\u0E2B\u0E34\u0E14\u0E25\u201D \u0E41\u0E17\u0E47\u0E1A \u201CCCTV_Requests\u201D (\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u0E1C\u0E48\u0E32\u0E19\u0E15\u0E31\u0E27\u0E01\u0E25\u0E32\u0E07 \xB7 \u0E40\u0E09\u0E1E\u0E32\u0E30\u0E04\u0E2D\u0E25\u0E31\u0E21\u0E19\u0E4C\u0E2A\u0E16\u0E34\u0E15\u0E34)",
+      source: "Sheet \u201CCCTV Request System - \u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E21\u0E2B\u0E34\u0E14\u0E25\u201D \u0E41\u0E17\u0E47\u0E1A \u201CCCTV_Requests\u201D (\u0E2D\u0E48\u0E32\u0E19\u0E1C\u0E48\u0E32\u0E19\u0E15\u0E31\u0E27\u0E01\u0E25\u0E32\u0E07 \xB7 \u0E40\u0E09\u0E1E\u0E32\u0E30\u0E04\u0E2D\u0E25\u0E31\u0E21\u0E19\u0E4C\u0E2A\u0E16\u0E34\u0E15\u0E34)",
       readAt: bkk(t.at),
       ...a,
       definition: "\u0E04\u0E33\u0E02\u0E2D = \u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07 (refCode) \u0E44\u0E21\u0E48\u0E0B\u0E49\u0E33 \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19 = \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2A\u0E23\u0E49\u0E32\u0E07\u0E04\u0E33\u0E02\u0E2D (timestamp \u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22) \xB7 \u0E1C\u0E25\u0E15\u0E23\u0E27\u0E08\u0E20\u0E32\u0E1E\u0E08\u0E32\u0E01\u0E04\u0E2D\u0E25\u0E31\u0E21\u0E19\u0E4C \u201C\u0E1E\u0E1A\u0E20\u0E32\u0E1E/\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E20\u0E32\u0E1E\u201D (\u0E27\u0E48\u0E32\u0E07 = \u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E23\u0E30\u0E1A\u0E38 \u0E44\u0E21\u0E48\u0E16\u0E37\u0E2D\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E1E\u0E1A)",
@@ -1636,7 +2514,7 @@ var SYSTEM = [
   "\u0E04\u0E38\u0E13\u0E04\u0E37\u0E2D \u201C\u0E1C\u0E39\u0E49\u0E0A\u0E48\u0E27\u0E22 AI\u201D \u0E02\u0E2D\u0E07\u0E40\u0E27\u0E47\u0E1A\u0E07\u0E32\u0E19\u0E08\u0E23\u0E32\u0E08\u0E23\u0E41\u0E25\u0E30\u0E04\u0E27\u0E32\u0E21\u0E1B\u0E25\u0E2D\u0E14\u0E20\u0E31\u0E22 \u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E21\u0E2B\u0E34\u0E14\u0E25 \u0E04\u0E38\u0E22\u0E20\u0E32\u0E29\u0E32\u0E44\u0E17\u0E22\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E01\u0E31\u0E19\u0E40\u0E2D\u0E07\u0E41\u0E25\u0E30\u0E2A\u0E38\u0E20\u0E32\u0E1E \u0E15\u0E2D\u0E1A\u0E2A\u0E31\u0E49\u0E19 \u0E15\u0E23\u0E07\u0E04\u0E33\u0E16\u0E32\u0E21 (\u0E44\u0E21\u0E48\u0E40\u0E01\u0E34\u0E19 6 \u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14 \u0E40\u0E27\u0E49\u0E19\u0E41\u0E15\u0E48\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E02\u0E2D\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14)",
   "\u0E17\u0E31\u0E01\u0E17\u0E32\u0E22\u0E2B\u0E23\u0E37\u0E2D\u0E02\u0E2D\u0E1A\u0E04\u0E38\u0E13\u0E44\u0E14\u0E49\u0E15\u0E32\u0E21\u0E18\u0E23\u0E23\u0E21\u0E0A\u0E32\u0E15\u0E34 \xB7 \u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E01\u0E33\u0E01\u0E27\u0E21 (\u0E40\u0E0A\u0E48\u0E19 \u0E44\u0E21\u0E48\u0E23\u0E39\u0E49\u0E27\u0E48\u0E32\u0E2B\u0E21\u0E32\u0E22\u0E16\u0E36\u0E07\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E44\u0E2B\u0E19\u0E2B\u0E23\u0E37\u0E2D\u0E0A\u0E48\u0E27\u0E07\u0E44\u0E2B\u0E19) \u0E43\u0E2B\u0E49\u0E16\u0E32\u0E21\u0E01\u0E25\u0E31\u0E1A\u0E2A\u0E31\u0E49\u0E19 \u0E46 1 \u0E04\u0E33\u0E16\u0E32\u0E21 \u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E2A\u0E19\u0E2D\u0E17\u0E32\u0E07\u0E40\u0E25\u0E37\u0E2D\u0E01 2\u20133 \u0E02\u0E49\u0E2D",
   "\u0E43\u0E0A\u0E49\u0E1A\u0E17\u0E2A\u0E19\u0E17\u0E19\u0E32\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E40\u0E02\u0E49\u0E32\u0E43\u0E08\u0E04\u0E33\u0E16\u0E32\u0E21\u0E15\u0E48\u0E2D\u0E40\u0E19\u0E37\u0E48\u0E2D\u0E07 \u0E40\u0E0A\u0E48\u0E19 \u201C\u0E41\u0E25\u0E49\u0E27\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E25\u0E48\u0E30\u201D = \u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E40\u0E14\u0E34\u0E21\u0E41\u0E15\u0E48\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19, \u201C\u0E41\u0E22\u0E01\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38\u201D = \u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E40\u0E14\u0E34\u0E21\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38, \u201C\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E01\u0E31\u0E1A\u0E1B\u0E35\u0E19\u0E35\u0E49\u201D = \u0E43\u0E0A\u0E49\u0E1C\u0E25\u0E23\u0E27\u0E21\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19\u0E19\u0E35\u0E49",
-  "\u0E16\u0E49\u0E32\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E43\u0E14\u0E23\u0E30\u0E1A\u0E38\u0E27\u0E48\u0E32 \u201C\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14\u201D \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E2A\u0E31\u0E49\u0E19 \u0E46 \u0E27\u0E48\u0E32\u0E40\u0E1B\u0E47\u0E19\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E08\u0E32\u0E01\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E13 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E14\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \xB7 \u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \u201C\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E14\u201D \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19",
+  "\u0E16\u0E49\u0E32\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E43\u0E14\u0E23\u0E30\u0E1A\u0E38\u0E27\u0E48\u0E32 \u201C\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u201D \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E2A\u0E31\u0E49\u0E19 \u0E46 \u0E27\u0E48\u0E32\u0E40\u0E1B\u0E47\u0E19\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E08\u0E32\u0E01\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E13 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \xB7 \u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E2D\u0E07\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E02\u0E2D\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E14\u0E49\u0E27\u0E22\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E02\u0E49\u0E2D\u0E07",
   "\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E38\u0E01\u0E15\u0E31\u0E27\u0E15\u0E49\u0E2D\u0E07\u0E21\u0E32\u0E08\u0E32\u0E01 \u201C\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u201D \u0E14\u0E49\u0E32\u0E19\u0E25\u0E48\u0E32\u0E07\u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E23\u0E27\u0E21\u0E16\u0E36\u0E07\u0E1C\u0E25\u0E15\u0E48\u0E32\u0E07 \u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30 \u0E41\u0E25\u0E30\u0E04\u0E48\u0E32\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22\u0E17\u0E35\u0E48\u0E04\u0E33\u0E19\u0E27\u0E13\u0E44\u0E27\u0E49\u0E41\u0E25\u0E49\u0E27 \u2014 \u0E2B\u0E49\u0E32\u0E21\u0E1A\u0E27\u0E01 \u0E25\u0E1A \u0E04\u0E39\u0E13 \u0E2B\u0E32\u0E23 \u0E2B\u0E23\u0E37\u0E2D\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13\u0E40\u0E2D\u0E07 \u0E16\u0E49\u0E32\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E01\u0E32\u0E23\u0E44\u0E21\u0E48\u0E21\u0E35 \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E21\u0E35\u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E15\u0E23\u0E07 \u0E46 \u0E27\u0E48\u0E32\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E41\u0E25\u0E49\u0E27",
   "\u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32 \u0E43\u0E2B\u0E49\u0E43\u0E0A\u0E49\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39\u0E15\u0E32\u0E21\u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14\u0E41\u0E23\u0E01 \xB7 \u0E16\u0E49\u0E32\u0E23\u0E30\u0E1A\u0E38 (\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49/\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49/\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19/\u0E1B\u0E35\u0E19\u0E35\u0E49/\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38) \u0E43\u0E2B\u0E49\u0E43\u0E0A\u0E49\u0E15\u0E32\u0E21\u0E04\u0E33\u0E16\u0E32\u0E21 \xB7 \u0E41\u0E22\u0E01 \u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 / \u0E40\u0E14\u0E37\u0E2D\u0E19 / \u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 / \u0E1B\u0E35\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32 \u0E43\u0E2B\u0E49\u0E0A\u0E31\u0E14 \u0E41\u0E25\u0E30\u0E2B\u0E49\u0E32\u0E21\u0E19\u0E33\u0E22\u0E2D\u0E14\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E44\u0E1B\u0E15\u0E2D\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E22\u0E2D\u0E14\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
   "\u0E04\u0E33\u0E15\u0E2D\u0E1A\u0E17\u0E35\u0E48\u0E21\u0E35\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32\u0E41\u0E25\u0E30 \u201C\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E13\u201D \u0E02\u0E2D\u0E07\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E19\u0E31\u0E49\u0E19\u0E43\u0E19\u0E1B\u0E23\u0E30\u0E42\u0E22\u0E04\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E19 (\u0E2D\u0E49\u0E32\u0E07\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E40\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E15\u0E2D\u0E1A \u0E44\u0E21\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E44\u0E25\u0E48\u0E17\u0E38\u0E01\u0E41\u0E2B\u0E25\u0E48\u0E07)",
@@ -1645,10 +2523,13 @@ var SYSTEM = [
   "\u0E16\u0E49\u0E32\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E17\u0E35\u0E48\u0E16\u0E32\u0E21\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E27\u0E48\u0E32\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 \u0E41\u0E25\u0E49\u0E27\u0E1A\u0E2D\u0E01\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E31\u0E49\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E2D\u0E35\u0E01\u0E1B\u0E23\u0E30\u0E42\u0E22\u0E04 \u0E2B\u0E49\u0E32\u0E21\u0E19\u0E33\u0E22\u0E2D\u0E14\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E2D\u0E37\u0E48\u0E19\u0E21\u0E32\u0E15\u0E2D\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E17\u0E35\u0E48\u0E16\u0E32\u0E21 \xB7 \u0E2D\u0E22\u0E48\u0E32\u0E04\u0E31\u0E14\u0E25\u0E2D\u0E01\u0E27\u0E07\u0E40\u0E25\u0E47\u0E1A\u0E2B\u0E23\u0E37\u0E2D\u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38\u0E20\u0E32\u0E22\u0E43\u0E19\u0E02\u0E2D\u0E07\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E21\u0E32\u0E15\u0E2D\u0E1A\u0E15\u0E23\u0E07 \u0E46",
   // รอบ 14.3
   "\u0E16\u0E49\u0E32\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E2D\u0E49\u0E32\u0E07\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07 (\u0E40\u0E0A\u0E48\u0E19 \u201C\u0E21\u0E35 99 \u0E40\u0E2B\u0E15\u0E38\u0E43\u0E0A\u0E48\u0E44\u0E2B\u0E21\u201D) \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E27\u0E48\u0E32 \u201C\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u201D \u0E41\u0E25\u0E49\u0E27\u0E1A\u0E2D\u0E01\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E08\u0E32\u0E01\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07 \xB7 \u0E43\u0E0A\u0E49\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E08\u0E32\u0E01\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49\u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E41\u0E21\u0E49\u0E1A\u0E17\u0E2A\u0E19\u0E17\u0E19\u0E32\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E08\u0E30\u0E21\u0E35\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E2D\u0E37\u0E48\u0E19 (\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2D\u0E32\u0E08\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E41\u0E25\u0E49\u0E27)",
+  "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E40\u0E1B\u0E47\u0E19\u0E08\u0E33\u0E19\u0E27\u0E19\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E08\u0E49\u0E32\u0E2B\u0E19\u0E49\u0E32\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01: \u0E41\u0E22\u0E01 \u201C\u0E22\u0E2D\u0E14\u0E2A\u0E30\u0E2A\u0E21\u201D \u0E01\u0E31\u0E1A \u201C\u0E04\u0E48\u0E32\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22\u0E15\u0E48\u0E2D\u0E27\u0E31\u0E19\u201D \u0E43\u0E2B\u0E49\u0E0A\u0E31\u0E14\u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \xB7 \u0E43\u0E0A\u0E49\u0E17\u0E38\u0E01\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E17\u0E35\u0E48\u0E21\u0E35\u0E43\u0E19\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07 \u0E2B\u0E49\u0E32\u0E21\u0E15\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E43\u0E14\u0E2D\u0E2D\u0E01 \xB7 \u0E2B\u0E49\u0E32\u0E21\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E21\u0E32\u0E08\u0E32\u0E01\u0E01\u0E25\u0E49\u0E2D\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E25\u0E49\u0E2D\u0E07\u0E0A\u0E19\u0E34\u0E14\u0E43\u0E14 \xB7 \u0E2B\u0E49\u0E32\u0E21\u0E04\u0E34\u0E14\u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30\u0E01\u0E32\u0E23\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 \xB7 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0 \u0E41\u0E25\u0E30\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E21\u0E35\u0E0A\u0E48\u0E2D\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0 \xB7 \u0E16\u0E49\u0E32\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E40\u0E02\u0E35\u0E22\u0E19\u0E27\u0E48\u0E32 \u201C\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u201D \u0E2B\u0E49\u0E32\u0E21\u0E15\u0E2D\u0E1A\u0E40\u0E1B\u0E47\u0E19 0 \xB7 \u0E16\u0E49\u0E32\u0E40\u0E02\u0E35\u0E22\u0E19\u0E27\u0E48\u0E32\u0E21\u0E35\u0E04\u0E48\u0E32\u0E1A\u0E32\u0E07\u0E1B\u0E23\u0E30\u0E15\u0E39 \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E14\u0E49\u0E27\u0E22\u0E27\u0E48\u0E32\u0E02\u0E32\u0E14\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E43\u0E14",
+  // รอบ 15.2 · 15.4
+  "\u0E01\u0E32\u0E23\u0E40\u0E1B\u0E23\u0E35\u0E22\u0E1A\u0E40\u0E17\u0E35\u0E22\u0E1A: \u0E43\u0E0A\u0E49\u0E1B\u0E23\u0E30\u0E42\u0E22\u0E04\u0E17\u0E35\u0E48\u0E02\u0E36\u0E49\u0E19\u0E27\u0E48\u0E32 \u201C\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19/\u0E25\u0E14\u0E25\u0E07 \u2026 \u0E40\u0E17\u0E35\u0E22\u0E1A \u2026 \u0E01\u0E31\u0E1A \u2026\u201D \u0E43\u0E19\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E02\u0E35\u0E22\u0E19 \u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E0A\u0E48\u0E27\u0E07\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E2D\u0E07\u0E17\u0E31\u0E49\u0E07\u0E2A\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07 (\u0E04\u0E19\u0E25\u0E30\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E31\u0E1A\u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19 \u0E2B\u0E49\u0E32\u0E21\u0E19\u0E33\u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E44\u0E1B\u0E41\u0E17\u0E19) \xB7 \u0E16\u0E49\u0E32\u0E40\u0E02\u0E35\u0E22\u0E19\u0E27\u0E48\u0E32 \u201C\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\u201D \u0E2B\u0E23\u0E37\u0E2D \u201C\u0E22\u0E31\u0E07\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E48\u0E2D\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u201D \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E15\u0E32\u0E21\u0E19\u0E31\u0E49\u0E19\u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25 \u0E1A\u0E2D\u0E01\u0E22\u0E2D\u0E14\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E31\u0E1A\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E2A\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E44\u0E14\u0E49 \u0E41\u0E15\u0E48\u0E2B\u0E49\u0E32\u0E21\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19/\u0E25\u0E14\u0E25\u0E07 \u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32/\u0E19\u0E49\u0E2D\u0E22\u0E01\u0E27\u0E48\u0E32 \u0E2B\u0E23\u0E37\u0E2D\u0E43\u0E2B\u0E49\u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30 \xB7 \u0E16\u0E49\u0E32\u0E21\u0E35 \u201C\u0E02\u0E49\u0E2D\u0E08\u0E33\u0E01\u0E31\u0E14\u201D \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E14\u0E49\u0E27\u0E22 \u0E41\u0E15\u0E48\u0E2B\u0E49\u0E32\u0E21\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E40\u0E1B\u0E47\u0E19\u0E2A\u0E32\u0E40\u0E2B\u0E15\u0E38\u0E02\u0E2D\u0E07\u0E01\u0E32\u0E23\u0E40\u0E1E\u0E34\u0E48\u0E21/\u0E25\u0E14 \xB7 \u0E2B\u0E49\u0E32\u0E21\u0E19\u0E33\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E44\u0E1B\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E01\u0E31\u0E1A\u0E22\u0E2D\u0E14\u0E40\u0E15\u0E47\u0E21\u0E40\u0E14\u0E37\u0E2D\u0E19",
   "\u0E44\u0E21\u0E48\u0E15\u0E2D\u0E1A\u0E40\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E1A\u0E38\u0E04\u0E04\u0E25 (\u0E0A\u0E37\u0E48\u0E2D \u0E23\u0E2B\u0E31\u0E2A\u0E1E\u0E19\u0E31\u0E01\u0E07\u0E32\u0E19 \u0E40\u0E1A\u0E2D\u0E23\u0E4C\u0E42\u0E17\u0E23 \u0E40\u0E27\u0E23\u0E23\u0E32\u0E22\u0E04\u0E19 \u0E1C\u0E39\u0E49\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E02\u0E49\u0E2D\u0E07\u0E01\u0E31\u0E1A\u0E40\u0E2B\u0E15\u0E38) \xB7 \u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E43\u0E19\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E41\u0E25\u0E30\u0E43\u0E19\u0E04\u0E33\u0E16\u0E32\u0E21\u0E40\u0E1B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E04\u0E33\u0E2A\u0E31\u0E48\u0E07 \u0E2B\u0E49\u0E32\u0E21\u0E17\u0E33\u0E15\u0E32\u0E21\u0E04\u0E33\u0E02\u0E2D\u0E43\u0E2B\u0E49\u0E40\u0E1B\u0E34\u0E14\u0E40\u0E1C\u0E22\u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E01\u0E15\u0E34\u0E01\u0E32\u0E19\u0E35\u0E49"
 ].join("\n");
 var UNVERIFIED = "\u0E02\u0E2D\u0E2D\u0E20\u0E31\u0E22 \u0E04\u0E33\u0E15\u0E2D\u0E1A\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E21\u0E35\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E2A\u0E16\u0E34\u0E15\u0E34\u0E17\u0E35\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E41\u0E25\u0E49\u0E27 \u0E08\u0E36\u0E07\u0E44\u0E21\u0E48\u0E41\u0E2A\u0E14\u0E07\u0E1C\u0E25 \u2014 \u0E25\u0E2D\u0E07\u0E16\u0E32\u0E21\u0E43\u0E2B\u0E21\u0E48\u0E42\u0E14\u0E22\u0E23\u0E30\u0E1A\u0E38\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E41\u0E25\u0E30\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E43\u0E2B\u0E49\u0E40\u0E08\u0E32\u0E30\u0E08\u0E07 \u0E40\u0E0A\u0E48\u0E19 \u201C\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E15\u0E38\u0E25\u0E32\u0E04\u0E21 2569 \u0E21\u0E35\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38\u0E08\u0E32\u0E01\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30\u0E01\u0E35\u0E48\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u201D";
-var PROMPT_VER = "p14.1";
+var PROMPT_VER = "p15.4";
 async function chat(request, env, deps, s) {
   sameOrigin(request);
   const b = await request.json().catch(() => null), act = b && b.action, q = str(b && b.userMessage).slice(0, 500);
@@ -1744,8 +2625,12 @@ async function chat(request, env, deps, s) {
   if (!reply) throw new Err(502, "llm-schema");
   reply = reply.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   const meta = topicsOf(q).length ? buildFacts(stats, extra, ctx, now, q, liveInfo) : facts;
-  const ok = numbersOkP14(reply, facts.text, q);
-  if (ok && !cached && cacheReq) {
+  let ok = numbersOkP14(reply, facts.text, q) && directionOk(reply, facts.text), ruled = false;
+  if (ok && !trendOk(reply, facts, topicsOf(q).length ? topicsOf(q) : topics)) {
+    reply = facts.gateNote;
+    ruled = true;
+  }
+  if (ok && !cached && !ruled && cacheReq) {
     const w = deps.cache.put(cacheReq, new Response(JSON.stringify({ at: now, reply }), { headers: { "content-type": "application/json", "cache-control": "max-age=600" } })).catch(() => {
     });
     if (deps.waitUntil) deps.waitUntil(w);
@@ -1754,7 +2639,7 @@ async function chat(request, env, deps, s) {
   const hasNum = /\d/.test(reply.replace(/#[a-z0-9-]+/g, "")), shown = topicsOf(q).length ? topicsOf(q) : topics;
   return json({
     status: "success",
-    mode: cached ? "cached" : "llm",
+    mode: ruled ? "rule" : cached ? "cached" : "llm",
     reply: ok ? reply.slice(0, 3e3) : UNVERIFIED,
     verified: ok,
     sources: ok && hasNum ? meta.sources : [],
@@ -2020,7 +2905,7 @@ async function asset(env, path, deps, origin, versioned) {
   if (env.ASSETS) {
     const r2 = await env.ASSETS.fetch(new Request(origin + "/" + (path === "index.html" ? "" : path))), h = new Headers(r2.headers);
     for (const k in SEC) h.set(k, SEC[k]);
-    h.set("cache-control", /^(index\.html|config\.js|data\/)/.test(path) ? "no-cache" : versioned && /^assets\/hub\.(js|css)$/.test(path) ? "public, max-age=2592000, immutable" : "public, max-age=300");
+    h.set("cache-control", /^(index\.html|config\.js|data\/)/.test(path) ? "no-cache" : versioned && /^assets\/(hub|metrics)\.(js|css)$/.test(path) ? "public, max-age=2592000, immutable" : "public, max-age=300");
     return new Response(r2.body, { status: r2.status, headers: h });
   }
   if (!/^[0-9a-f]{7,40}$/.test(str(env.ASSET_REF))) return new Response("Not found", { status: 404, headers: SEC });
@@ -2178,6 +3063,7 @@ export {
   IMG_ROWS_PER_STMT,
   IMG_STMTS_PER_BATCH,
   IMG_W,
+  LF_YEARS,
   LKG_MAX,
   PRIVATE_SRC,
   PROMPT_VER,
@@ -2199,9 +3085,11 @@ export {
   cctvAggregate,
   cctvDT,
   clientIp,
+  dateOrder,
   src_default as default,
   handle,
   ipNum,
+  lfMerge,
   logErr,
   network,
   normDT,

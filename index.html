@@ -7,10 +7,69 @@
 <title>ระบบงานจราจรและความปลอดภัย มหาวิทยาลัยมหิดล</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%230b7a5a' d='M12 2l9 3.4v6.3c0 5-3.8 9-9 10.3-5.2-1.300-9-5.300-9-10.300V5.400z'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/hub.css">
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="preload" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<style>
+/* หน้ารอตรวจ session (รอบ 15.5.2) และหน้าแจ้งว่าไปต่อไม่ได้ (รอบ 15.6) อยู่ในไฟล์นี้เอง จึงแสดงได้ตั้งแต่เฟรมแรกแม้ไฟล์อื่นไม่ตอบ
+   ข้อความรอโผล่เมื่อรอเกิน 0.8 วินาที ไม่มีการเคลื่อนไหวและไม่หน่วงหน้าเว็บ · สีและปุ่มชุดเดียวกับหน้าเข้าสู่ระบบ สว่างเสมอ */
+.aw{display:none}
+body.auth-wait{margin:0;background:#f3f6f4;color-scheme:light}
+body.auth-wait>.aw{display:flex;position:fixed;inset:0;z-index:300;overflow:auto;padding:24px 16px;box-sizing:border-box;text-align:center;color:#14231d;background:linear-gradient(180deg,#e9f3ee,#f7faf8);font:16px/1.6 "Sarabun","Noto Sans Thai","Leelawadee UI",Tahoma,sans-serif}
+body.auth-wait #app,body.auth-wait .skip,body.auth-wait .chat-panel,body.auth-wait .chat-fab,body.auth-wait .dlg-ov,body.auth-wait .lightbox,body.auth-wait .tip{display:none!important}
+.aw-in{margin:auto;width:100%;max-width:440px;box-sizing:border-box}
+.aw p{margin:0;text-wrap:balance}
+.aw [hidden]{display:none}
+#authWaitMsg{visibility:hidden;animation:aw-show 0s .8s forwards}
+@keyframes aw-show{to{visibility:visible}}
+.aw.fail .aw-in{padding:32px 28px;border:1px solid rgba(10,70,53,.13);border-radius:20px;background:#fff;box-shadow:0 1px 2px rgba(6,38,28,.1),0 10px 22px -8px rgba(6,38,28,.2)}
+.aw.fail #authWaitMsg{visibility:visible;animation:none;font-size:1.3rem;line-height:1.45;font-weight:700;color:#0a5540}
+.aw #authWaitWhy{margin-top:10px;overflow-wrap:anywhere}
+.aw-b{display:block;width:100%;min-height:54px;margin-top:22px;padding:8px 18px;border:1px solid #075a43;border-radius:12px;background:linear-gradient(180deg,#0c7e5d,#086248);color:#fff;font:inherit;font-size:1.12rem;font-weight:700;cursor:pointer}
+@media (hover:hover){.aw-b:hover{background:linear-gradient(180deg,#0a6e51,#064c38)}}
+.aw-b:focus-visible{outline:3px solid #0b7a5a;outline-offset:3px;border-radius:12px}
+.aw-b[aria-disabled="true"]{opacity:.78;cursor:progress}
+.aw-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:360px),(max-height:520px){.aw.fail .aw-in{padding:20px 16px}.aw.fail #authWaitMsg{font-size:1.15rem}.aw-b{min-height:48px;margin-top:16px}}
+</style>
 </head>
-<body>
+<body class="auth-wait">
+<div class="aw" id="authWait" role="main">
+  <div class="aw-in">
+    <p id="authWaitMsg">กำลังตรวจสอบสถานะการเข้าสู่ระบบ…</p>
+    <p id="authWaitWhy" hidden></p>
+    <button type="button" class="aw-b" id="authWaitBtn" aria-describedby="authWaitMsg authWaitWhy" hidden></button>
+  </div>
+  <p class="aw-live" id="authWaitLive" role="status"></p>
+</div>
+<script>
+/* รอบ 15.6: แสดงสถานะก่อนเข้าระบบ และเฝ้าไฟล์หลัก (hub.css config.js metrics.js hub.js) — ไฟล์ใดโหลดไม่ได้หรือไม่เสร็จใน 30 วินาที แจ้งพร้อมปุ่มโหลดใหม่
+   hub.js เรียก up() เมื่อเริ่มทำงานครบแล้ว จากนั้นตัวเฝ้านี้หยุด และ hub.js ใช้ wait/fail/busy/end ต่อ */
+window.HUB_BOOT = (function () {
+  var d = document, $ = function (i) { return d.getElementById(i); }, box = $('authWait'), msg = $('authWaitMsg'), why = $('authWaitWhy'), btn = $('authWaitBtn'), live = $('authWaitLive');
+  var act = null, busy = false, bad = false, up = false, say = 0, dog = 0;
+  function speak(t, ms) { clearTimeout(say); live.textContent = ''; if (t) say = setTimeout(function () { live.textContent = t; }, ms); }
+  function wait(t) { act = null; busy = false; box.className = 'aw'; msg.removeAttribute('role'); msg.removeAttribute('aria-level'); msg.textContent = t; why.hidden = btn.hidden = true; d.body.classList.add('auth-wait'); speak(t, 800); }
+  function fail(t, detail, label, go) {
+    var again = box.className === 'aw fail'; act = go; busy = false; box.className = 'aw fail'; msg.setAttribute('role', 'heading'); msg.setAttribute('aria-level', '1'); msg.textContent = t; why.textContent = detail; why.hidden = !detail;
+    btn.textContent = label; btn.hidden = false; btn.removeAttribute('aria-disabled'); d.body.classList.add('auth-wait');
+    if (again) speak(t + ' ' + detail, 50); else { speak(''); btn.focus({ preventScroll: true }); }
+  }
+  function broken(detail) { if (up || bad) return; bad = true; clearTimeout(dog); fail('เปิดหน้าเว็บไม่สำเร็จ', detail + ' จึงยังไม่ได้ตรวจสอบสถานะการเข้าสู่ระบบ', 'โหลดหน้านี้ใหม่', function () { api.busy('กำลังโหลดใหม่…'); location.reload(); }); }
+  var api = { wait: wait, fail: fail, broken: broken, bad: function () { return bad; },
+    busy: function (t) { busy = true; btn.setAttribute('aria-disabled', 'true'); btn.textContent = t; speak(t, 0); },
+    up: function () { up = true; clearTimeout(dog); },
+    end: function () { speak(''); act = null; busy = false; d.body.classList.remove('auth-wait'); } };
+  btn.onclick = function () { if (!busy && act) act(); };
+  window.addEventListener('error', function (e) {
+    var n = e.target, u = n && n !== window && (n.getAttribute('src') || n.getAttribute('href')) || '';
+    if (up) return;
+    if (n === window) { if (String(e.filename || '').indexOf(location.origin + '/') === 0) broken('ไฟล์ของหน้าเว็บทำงานไม่สมบูรณ์'); }
+    else if ((n.tagName === 'SCRIPT' || (n.tagName === 'LINK' && n.rel === 'stylesheet')) && !/^https?:/.test(u)) broken('โหลดไฟล์ของหน้าเว็บไม่ครบ');
+  }, true);
+  dog = setTimeout(function () { broken('ไฟล์ของหน้าเว็บโหลดไม่เสร็จภายใน 30 วินาที'); }, 30000);
+  return api;
+})();
+</script>
+<link rel="stylesheet" href="assets/hub.css">
 <a class="skip" href="#view">ข้ามไปยังเนื้อหา</a>
 <div class="app" id="app">
   <aside class="sb" id="sidebar" aria-label="เมนูหลัก">
@@ -40,6 +99,7 @@
 </div>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 <script src="config.js"></script>
+<script src="assets/metrics.js"></script>
 <script src="assets/hub.js"></script>
 </body>
 </html>

@@ -29,5 +29,6 @@ window.HUB_CONFIG = {
   formApiUrl: "",
   /* Google Maps JavaScript API key (ไม่บังคับ) — เว้นว่าง = ใช้แผนที่ OpenStreetMap (เมื่อเปิดผ่าน http/https) */
   googleMapsApiKey: "",
-  allowMapEmbed: true
+  /* ฝังกรอบ Google Maps อัตโนมัติเมื่อเลือกจุดในโหมดแผนผัง — ปิดไว้ เปิดรายจุดด้วยลิงก์ “เปิด Google Maps” แทน */
+  allowMapEmbed: false
 };
