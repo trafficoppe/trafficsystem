@@ -365,6 +365,22 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   ({ ctx, page, log } = await newPage(browser)); await page.goto(BASE + '/index.html'); await lazy(page); await T(page, '.trend .dash-map').scrollIntoViewIfNeeded(); await page.waitForSelector('.trend .leaflet-tile', { timeout: 8000 }).catch(() => {});
   ok('[MOCK ไทล์] index.html (ไฟล์แยก โหลด Leaflet จาก assets/vendor) ทำงาน', await T(page, '.xk').count() === 5 && await T(page, '.trend .leaflet-tile').count() > 0); await ctx.close();
 
+  // ===== M) รอบ 15.6: เคอร์เซอร์จอดริมซ้ายตอนเปิดหน้า — เมนูต้องไม่กางเองทับการ์ดยานพาหนะ/ภาพตรวจพื้นที่ (คลิกด้วยเมาส์ตามปกติ) =====
+  for (const [h, sel, opened, cfg, label] of [['vehicle-fleet', '.it .it-b', '.dlg', null, 'การ์ดยานพาหนะ'], ['area-inspect', '.ph-tile .it-pic', '.lightbox', { dataApiUrl: BASE + '/mock-api/data' }, 'ปุ่มขยายภาพตรวจพื้นที่']]) {
+    ({ ctx, page, log } = await newPage(browser, cfg ? { cfg } : {}));
+    await page.mouse.move(30, 400); await page.goto(URL0 + '#' + h); await page.waitForSelector(sel); await page.waitForTimeout(600);
+    const w = await page.evaluate(() => Math.round(document.getElementById('sidebar').getBoundingClientRect().width));
+    let done = false; try { await page.click(sel + ' >> nth=0', { timeout: 4000 }); await page.waitForSelector(opened, { timeout: 4000 }); done = true; } catch (e) { done = false; }
+    ok('[รอบ 15.6·เมนู] ' + label + ': เมนูไม่กางเอง และกดด้วยเมาส์ได้', w <= 80 && done, 'เมนูกว้าง ' + w);
+    if (done) { await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
+    // เปิดเมนูด้วยคีย์บอร์ด แล้วกลับไปใช้เมาส์ในเนื้อหา
+    await page.mouse.move(700, 450, { steps: 4 }); await page.waitForTimeout(400); await page.focus('#navToggle'); await page.keyboard.press('Enter'); await page.waitForTimeout(400); await page.mouse.move(760, 480, { steps: 4 }); await page.waitForTimeout(600);
+    let again = false; try { await page.click(sel + ' >> nth=0', { timeout: 4000 }); await page.waitForSelector(opened, { timeout: 4000 }); again = true; } catch (e) { again = false; }
+    ok('[รอบ 15.6·เมนู] ' + label + ': เปิดเมนูด้วยคีย์บอร์ดแล้วกลับไปใช้เมาส์ → กดได้', again);
+    ok('[รอบ 15.6·ป้าย] หน้าตัวอย่างยังมีป้าย Preview (' + h + ')', await page.evaluate(() => /รุ่นทดลอง \(Preview\)/.test(document.querySelector('.sb-foot').textContent) && /รุ่นทดลอง \(Preview\)/.test(document.querySelector('.foot').textContent)));
+    await ctx.close();
+  }
+
   await browser.close();
   console.log(results.join('\n')); console.log('\nรวม ' + results.filter(r => !r.startsWith('INFO')).length + ' ข้อ · ไม่ผ่าน ' + fails);
   process.exit(fails ? 1 : 0);

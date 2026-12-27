@@ -6,7 +6,7 @@ const BASE = process.argv[2] || 'http://localhost:8770', SHOTS = process.env.SHO
 let n = 0, fails = 0; const ok = (name, cond, info) => { n++; if (!cond) fails++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || info === undefined ? '' : ' — ' + String(info).slice(0, 300))); };
 const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: SHOTS + '/' + name + '.png', fullPage: !!full }); } };
 (async () => {
-  const browser = await pw.chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const browser = await pw.chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const mk = async (vp) => { const ctx = await browser.newContext({ viewport: vp || { width: 1440, height: 900 }, deviceScaleFactor: vp ? 2 : 1, isMobile: !!vp, hasTouch: !!vp }); const page = await ctx.newPage(); const log = { err: [], api: [] };
     page.on('pageerror', (e) => log.err.push(e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) log.err.push(m.text()); });
     await page.route('**/*', (r) => { const u = r.request().url(); if (u.startsWith(BASE)) { if (u.includes('/api/')) log.api.push(r.request().method() + ' ' + u.slice(BASE.length)); return r.continue(); } return r.abort(); });
@@ -320,7 +320,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     const lfsCap = () => page.evaluate(() => { const f = [...document.querySelectorAll('figure')].find((x) => /สถานะตรวจ/.test(x.textContent)); return f ? f.querySelector('figcaption span').textContent : ''; });
     const rnd = () => page.evaluate(() => window.__hub.renders());
     await go(page, 'report-monthly'); await page.waitForTimeout(600); await liveOnce(); const r0 = await rd(), c0 = await lfsCap();
-    ok('[แพตช์ท้าย] รายงาน: “สถานะตรวจ” ของ L&F = เวลาอ่าน LF รายปี/สถานะ จริง (ไม่ค้างเวลาไฟล์สรุป 15 พ.ย. 01:05)', !!r0.lostfoundYear && c0.includes(fdt(r0.lostfoundYear)) && !c0.includes('01:05'), c0 + ' | readAt ' + r0.lostfoundYear);
+    ok('[แพตช์ท้าย] รายงาน: “สถานะตรวจ” ของ L&F = เวลาอ่าน LF รายปี/สถานะ จริง (ไม่ค้างเวลาไฟล์สรุป 15 พ.ย. 01:05)', !!r0.lostfoundYear && c0.includes(fdt(r0.lostfoundYear)) && !c0.includes('15 พ.ย. 2569 01:05'), c0 + ' | readAt ' + r0.lostfoundYear);
     await page.request.get(BASE + '/__test/clock/180'); const n0 = await rnd(); await liveOnce(); const r1 = await rd(), c1 = await lfsCap(), n1 = await rnd();
     ok('[แพตช์ท้าย] รายงาน: อ่านใหม่หลัง TTL ยอดเท่าเดิม → “สถานะตรวจ” เปลี่ยนตามเวลาอ่าน โดยไม่วาดทั้งหน้า', r1.lostfoundYear !== r0.lostfoundYear && c1.includes(fdt(r1.lostfoundYear)) && n1 === n0, c1 + ' | renders ' + n0 + '→' + n1);
     // รายงานประจำวัน: เลือกวันที่ก่อนหน้า แล้วอ่านใหม่ → หัวรายงานบอกเวลาอ่านรายแหล่งใหม่ วันที่ที่เลือกคงเดิม
@@ -602,6 +602,69 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   ok('มือถือ: หน้าต่างผู้ช่วยอยู่ในจอ มีปุ่มปิดที่แตะได้ และปิดแล้วปุ่มกลับมา', await page.evaluate(() => { const p = document.getElementById('chatPanel').getBoundingClientRect(), b = document.querySelector('#chatPanel .chat-x, #chatPanel button[aria-label*="ปิด"]'); return p.left >= 0 && p.right <= 391 && p.top >= 0 && !!b && b.getBoundingClientRect().width >= 36; }) && await (async () => { await page.tap('#chatPanel .chat-x, #chatPanel button[aria-label*="ปิด"]'); await page.waitForTimeout(200); return await page.locator('#chatPanel').isHidden() && await page.locator('#chatFab').isVisible(); })());
   await shot(page, '09_chat_mobile_closed');
   ok('ไม่มี Console error จากโค้ดของระบบ (มือถือ)', log.err.length === 0, log.err.join(' | '));
+  // ---------- 11) แถบเมนูต้องไม่ค้างทับปุ่มในเนื้อหา · ป้ายข้อความ · ชื่อปุ่มสำหรับโปรแกรมอ่านหน้าจอ ----------
+  // ใช้เมาส์และคีย์บอร์ดตามปกติเท่านั้น (ไม่ force click ไม่สั่งคลิกผ่าน JavaScript)
+  {
+    const sbw = (p) => p.evaluate(() => Math.round(document.getElementById('sidebar').getBoundingClientRect().width));
+    const canClick = async (p, sel) => { try { await p.click(sel, { timeout: 4000 }); return true; } catch (e) { return false; } };
+    const inSb = (p) => p.evaluate(() => document.getElementById('sidebar').contains(document.activeElement));
+    const trial = (p) => p.evaluate(() => /รุ่นทดลอง|ไม่ใช่ระบบใช้งานจริง|ยังไม่ได้เผยแพร่|Preview/.test(document.body.textContent));
+    // ชื่อที่โปรแกรมอ่านหน้าจออ่านต้องมีข้อความที่ตาเห็น
+    const misnamed = (p) => p.evaluate(() => { const n = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ''); return [...document.querySelectorAll('a[aria-label],button[aria-label]')].filter((e) => e.getClientRects().length && n(e.innerText) && !n(e.getAttribute('aria-label')).includes(n(e.innerText))).map((e) => (e.id || e.className) + ': ' + e.innerText.replace(/\s+/g, ' ').slice(0, 40)); });
+    const open11 = async (park, h) => { const M = await mk(); if (park) await M.page.mouse.move(30, 400); await M.page.goto(BASE + '/#' + h); await M.page.waitForSelector('#loginView'); M.before = await trial(M.page); await login(M.page, '0123'); await M.page.waitForSelector('#userBox'); await M.page.waitForTimeout(1500); return M; };
+    let adv = 0; const breakInc = async (p) => { await p.request.get(BASE + '/__test/scope500/inc/on'); adv += 200; await p.request.get(BASE + '/__test/clock/200'); await p.evaluate(() => window.__hub.live()); await p.waitForSelector('#banner details summary'); };
+    const fixInc = async (p) => { await p.request.get(BASE + '/__test/scope500/inc/off'); };
+
+    let M = await open11(true, 'gate'), pg = M.page;
+    ok('[รอบ 15.6·เมนู] เคอร์เซอร์จอดริมซ้ายตอนหน้าวาด (ไม่ได้ขยับ) → เมนูไม่กางเอง', await sbw(pg) <= 80, await sbw(pg));
+    await breakInc(pg);
+    const b1 = await canClick(pg, '#banner details summary'), b2 = b1 && await canClick(pg, '#banner .banner-rep button');
+    ok('[รอบ 15.6·เมนู] ปุ่ม “คัดลอกรายงานปัญหา” กดได้ด้วยเมาส์', b1 && b2 && await pg.locator('#banner .banner-rep textarea, #banner .banner-rep-msg').count() > 0);
+    ok('[รอบ 15.6·ป้าย] ก่อนและหลัง Login ไม่มีข้อความ “รุ่นทดลอง/Preview/ไม่ใช่ระบบใช้งานจริง”', !M.before && !(await trial(pg)));
+    await go(pg, 'settings'); ok('[รอบ 15.6·ป้าย] หน้าตั้งค่าไม่มีข้อความรุ่นทดลอง', !(await trial(pg)));
+    for (const h of ['dashboard', 'accident-map']) { await go(pg, h); if (h === 'dashboard') await lazy(pg); await pg.waitForTimeout(800); const bad = await misnamed(pg); ok('[รอบ 15.6·ชื่อปุ่ม] ' + h + ': ชื่อของลิงก์/ปุ่มมีข้อความที่เห็น', bad.length === 0, bad.join(' | ')); }
+
+    // เปิดเมนูด้วยคีย์บอร์ด แล้วกลับไปใช้เมาส์กดปุ่มในเนื้อหา
+    await go(pg, 'gate'); await pg.waitForSelector('#banner:not([hidden]) details summary'); await pg.mouse.move(700, 450, { steps: 4 }); await pg.waitForTimeout(400); await pg.focus('#navToggle'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400); await pg.mouse.move(760, 480, { steps: 4 }); await pg.waitForTimeout(600);
+    ok('[รอบ 15.6·เมนู] เปิดเมนูด้วยคีย์บอร์ดแล้วกลับไปใช้เมาส์ → กด “คัดลอกรายงานปัญหา” ได้', await pg.evaluate(() => document.querySelector('#banner details').open) ? await canClick(pg, '#banner .banner-rep button') : await canClick(pg, '#banner details summary') && await canClick(pg, '#banner .banner-rep button'), await sbw(pg));
+    // คลิกเมนูด้วยเมาส์ แล้วกดแป้นใดก็ได้ แล้วเลื่อนเมาส์กลับมาที่เนื้อหา
+    await go(pg, 'dashboard'); await lazy(pg); await pg.evaluate(() => window.scrollTo(0, 0));
+    await pg.mouse.move(30, 300, { steps: 4 }); await pg.waitForTimeout(400);
+    ok('[รอบ 15.6·เมนู] ขยับเมาส์เข้าแถบ → เมนูกางเหมือนเดิม', await sbw(pg) >= 200, await sbw(pg));
+    await canClick(pg, '.nav-a[data-page="dashboard"]'); await pg.keyboard.press('Shift'); await pg.mouse.move(700, 450, { steps: 8 }); await pg.waitForTimeout(600);
+    ok('[รอบ 15.6·เมนู] คลิกเมนู + กดแป้น + เลื่อนเมาส์ออก → เมนูย่อ', await sbw(pg) <= 80, await sbw(pg));
+    // Enter บนลิงก์เมนูด้วยคีย์บอร์ด แล้วกลับไปใช้เมาส์ในเนื้อหา
+    await pg.focus('#sbLogo'); for (let i = 0; i < 6 && !(await pg.evaluate(() => document.activeElement.getAttribute('data-page') === 'dashboard')); i++) await pg.keyboard.press('Tab'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400);
+    const kOpen = await sbw(pg); await pg.mouse.move(720, 430, { steps: 6 }); await pg.mouse.move(760, 460, { steps: 4 }); await pg.waitForTimeout(600);
+    ok('[รอบ 15.6·เมนู] เลือกเมนูด้วย Enter แล้วขยับเมาส์ในเนื้อหา → เมนูย่อ', kOpen >= 200 && await sbw(pg) <= 80, kOpen + ' → ' + await sbw(pg));
+    await go(pg, 'gate'); await pg.waitForSelector('#banner:not([hidden]) details summary');      // แถบเตือนนี้แสดงบนหน้ารายงานหมวด ไม่แสดงบน Dashboard
+    ok('[รอบ 15.6·เมนู] ปุ่มรายละเอียดในแถบเตือนกดได้หลังใช้เมนูด้วยคีย์บอร์ด', await canClick(pg, '#banner details summary'));
+    // เปิดเมนูด้วยปุ่ม ≡ จากคีย์บอร์ด
+    await pg.focus('#navToggle'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400);
+    ok('[รอบ 15.6·เมนู] เปิดด้วย Enter → โฟกัสเข้าไปในเมนู', await inSb(pg) && await sbw(pg) >= 200);
+    await pg.keyboard.press('Escape'); await pg.waitForTimeout(400);
+    ok('[รอบ 15.6·เมนู] Esc → เมนูย่อ โฟกัสกลับปุ่ม ≡', await sbw(pg) <= 80 && await pg.evaluate(() => document.activeElement.id === 'navToggle'));
+    await pg.keyboard.press('Enter'); await pg.waitForTimeout(400); let steps = 0; while (steps++ < 60 && await inSb(pg)) await pg.keyboard.press('Tab'); await pg.waitForTimeout(400);
+    const hid = await pg.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(), h = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !(e === h || e.contains(h)); });
+    ok('[รอบ 15.6·เมนู] Tab ออกจากเมนู → เมนูย่อ ปุ่มที่โฟกัสไม่ถูกบัง', !(await inSb(pg)) && await sbw(pg) <= 80 && !hid, steps);
+    // โหมดเปิดค้าง
+    await pg.mouse.move(30, 300, { steps: 4 }); await pg.waitForTimeout(400); await canClick(pg, '#sbPin'); await pg.mouse.move(700, 450, { steps: 6 }); await pg.waitForTimeout(600);
+    const pinW = await sbw(pg), pinC = await canClick(pg, '#banner details summary'); ok('[รอบ 15.6·เมนู] เปิดค้าง: เนื้อหาเลื่อนไปทางขวา ปุ่มกดได้', pinW >= 200 && pinC, pinW + ' กดได้ ' + pinC + ' ' + await pg.evaluate(() => { const b = document.getElementById('banner'); return b.hidden + ' ' + !!b.querySelector('details summary') + ' ' + document.getElementById('app').className; }));
+    await canClick(pg, '#sbPin'); await pg.mouse.move(700, 450, { steps: 6 }); await pg.waitForTimeout(600);
+    ok('[รอบ 15.6·เมนู] เลิกตรึง → กลับเป็นย่ออัตโนมัติ', await sbw(pg) <= 80, await sbw(pg));
+    await fixInc(pg); await pg.request.get(BASE + '/__test/clock/-' + adv); await M.ctx.close();
+
+    // มือถือ: เมนูปิดอยู่ต้องไม่รับ Tab · เปิดแล้ว Tab อยู่ในเมนู · Esc ปิด
+    M = await mk({ width: 390, height: 844 }); pg = M.page; await pg.goto(BASE + '/'); await pg.waitForSelector('#loginView'); await login(pg, '0123'); await pg.waitForSelector('.xk'); await pg.waitForTimeout(600);
+    let leaked = 0; for (let i = 0; i < 25; i++) { await pg.keyboard.press('Tab'); if (await inSb(pg)) leaked++; }
+    ok('[รอบ 15.6·เมนูมือถือ] เมนูปิด: Tab ไม่เข้าไปในลิงก์ที่อยู่นอกจอ', leaked === 0, leaked);
+    await pg.focus('#navToggle'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(500);
+    let out = 0; const inside = await inSb(pg); for (let i = 0; i < 40; i++) { await pg.keyboard.press('Tab'); if (await pg.evaluate(() => { const e = document.activeElement; return e !== document.body && !document.getElementById('sidebar').contains(e); })) out++; }
+    ok('[รอบ 15.6·เมนูมือถือ] เปิดด้วย Enter: โฟกัสอยู่ในเมนู และ Tab ไม่หลุดไปหลังฉาก', inside && out === 0, out);
+    await pg.keyboard.press('Escape'); await pg.waitForTimeout(500);
+    ok('[รอบ 15.6·เมนูมือถือ] Esc ปิดเมนู โฟกัสกลับปุ่ม ≡ และเนื้อหากดได้อีกครั้ง', await pg.evaluate(() => !document.getElementById('app').classList.contains('open') && document.activeElement.id === 'navToggle' && !document.querySelector('.main').inert) && await canClick(pg, '.seg.period [data-p]'));
+    await M.ctx.close();
+  }
   await browser.close();
   console.log('รวม ' + n + ' ข้อ · ไม่ผ่าน ' + fails + ' (หน้าเว็บ + บริการตัวจริงบนเครื่อง · แหล่งข้อมูล/AI/รหัสพนักงานเป็นของจำลอง)'); process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error('CRASH', e); process.exit(2); });

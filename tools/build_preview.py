@@ -13,6 +13,12 @@ data = {"stats": json.loads((root / "data/stats.json").read_text(encoding="utf-8
         "extra": json.loads((root / "data/extra.json").read_text(encoding="utf-8"))}
 blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
 lcss = (root / "assets/vendor/leaflet.css").read_text(encoding="utf-8")
+# ป้าย “รุ่นทดลอง (Preview)” ใส่เฉพาะไฟล์ตัวอย่าง — index.html ที่ขึ้นระบบจริงใช้ข้อความระบบงานภายใน
+for real, demo in (('<span class="sb-foot-txt">ระบบงานภายใน · สำหรับเจ้าหน้าที่</span>', '<span class="sb-foot-txt">รุ่นทดลอง (Preview) · ไม่ใช่ระบบใช้งานจริง</span>'),
+                   ('<footer class="foot">ระบบงานภายใน งานจราจรและความปลอดภัย มหาวิทยาลัยมหิดล · สำหรับเจ้าหน้าที่ที่ได้รับสิทธิ์ · ระบบต้นทางทุกระบบยังทำงานตามเดิม</footer>',
+                    '<footer class="foot">หน้ารวมรุ่นทดลอง (Preview) — ยังไม่ได้เผยแพร่ใช้งานจริง · แสดงเฉพาะสถิติรวม ไม่มีข้อมูลรายบุคคล · ระบบต้นทางทุกระบบยังทำงานตามเดิม</footer>')):
+    assert real in html, real
+    html = html.replace(real, demo)
 html = html.replace('<link rel="stylesheet" href="assets/hub.css">', "<style>\n" + css + "\n</style>\n<style>\n" + lcss + "\n</style>")
 robot = "data:image/png;base64," + base64.b64encode((root / "assets/images/ai-assistant.png").read_bytes()).decode()   # รูปหุ่นยนต์ผู้ช่วย AI ฝังในไฟล์เดียว
 html = html.replace('<script src="config.js"></script>', "<script>\n" + cfg + "\nwindow.__HUB_PREVIEW__ = true;\nwindow.__HUB_ROBOT__ = \"" + robot + "\";\nwindow.__HUB_DATA__ = " + blob + ";\n</script>")

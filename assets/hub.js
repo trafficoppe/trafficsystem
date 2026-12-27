@@ -171,7 +171,7 @@
   /* ---------- โครงหน้า: Sidebar ----------
    * เดสก์ท็อป: โหมด auto = ย่อเป็นแถบไอคอน ขยายเมื่อชี้เมาส์/โฟกัสด้วยคีย์บอร์ด/กดปุ่มเมนู · โหมด pinned = เปิดค้าง (ปุ่มหมุด)
    * มือถือ (≤980px): Drawer เปิด/ปิดด้วยปุ่มเมนู ปุ่มปิด พื้นหลัง หรือปุ่ม Esc */
-  var openGroups = {}, sbMode = 'auto', hiddenCats = {}, lastInput = 'pointer', expTimer = null;
+  var openGroups = {}, sbMode = 'auto', hiddenCats = {}, lastInput = 'pointer', expTimer = null, colPending = false;
   function isMobile() { return window.innerWidth <= 980; }
   function loadPrefs() {
     sbMode = store('hub.sb') === 'pinned' ? 'pinned' : 'auto';
@@ -216,7 +216,7 @@
     while (s.scrollWidth > s.clientWidth + 0.5 && fs > 11 && n++ < 40) { fs -= 0.25; s.style.fontSize = fs + 'px'; }
   }
   function setExp(on) {
-    clearTimeout(expTimer); var app = $('app');
+    clearTimeout(expTimer); colPending = false; var app = $('app');
     if (sbMode === 'pinned' || isMobile()) app.classList.remove('sb-exp'); else app.classList.toggle('sb-exp', !!on);
     syncToggle(); fitBrand();
   }
@@ -226,13 +226,15 @@
     if (sbMode === 'pinned') app.classList.remove('sb-exp');
     syncToggle(); fitBrand();
   }
-  function openMobileNav() { var app = $('app'); app.classList.add('open'); $('scrim').hidden = false; syncToggle(); fitBrand(); $('sbClose').focus(); }
-  function closeMobileNav() { var app = $('app'); if (app.classList.contains('open')) { app.classList.remove('open'); $('scrim').hidden = true; syncToggle(); } }
+  /* เมนูมือถือเปิดอยู่ → เนื้อหาหลังฉากรับโฟกัส/คลิกไม่ได้ (Tab วนอยู่ในเมนู) */
+  function behindNav(on) { [document.querySelector('.skip'), document.querySelector('.main'), document.getElementById('aiSlot'), document.getElementById('chatPanel')].forEach(function (n) { if (n) n.inert = on; }); }
+  function openMobileNav() { var app = $('app'); app.classList.add('open'); $('scrim').hidden = false; behindNav(true); syncToggle(); fitBrand(); $('sbClose').focus(); }
+  function closeMobileNav() { var app = $('app'); if (app.classList.contains('open')) { app.classList.remove('open'); $('scrim').hidden = true; behindNav(false); syncToggle(); } }
   function setupShell() {
     var app = $('app'), sb = $('sidebar'), tg = $('navToggle'), pin = $('sbPin');
     tg.appendChild(ic('menu', 22)); pin.appendChild(ic('pin', 18)); $('sbClose').appendChild(ic('x', 20));
     // ตรามหาวิทยาลัย: URL = Template + File ID (ถ้าโหลดไม่ได้ แสดงพื้นที่โลโก้แบบเรียบพร้อมข้อความ — ไม่ใช้กล่อง MU สีเหลือง)
-    var logo = $('sbLogo'), fallback = function () { logo.textContent = 'ม.มหิดล'; logo.classList.add('no-img'); };
+    var logo = $('sbLogo'), fallback = function () { logo.textContent = 'ม.มหิดล'; logo.classList.add('no-img'); logo.setAttribute('aria-label', 'ม.มหิดล — หน้าหลัก ระบบงานจราจรและความปลอดภัย'); };
     if (CFG.logoUrlTemplate && CFG.logoFileId) {
       var img = el('img', { alt: 'ตรามหาวิทยาลัยมหิดล', width: 40, height: 40, referrerpolicy: 'no-referrer', decoding: 'async' });
       img.onerror = fallback; img.src = CFG.logoUrlTemplate + CFG.logoFileId; logo.appendChild(img);
@@ -242,14 +244,26 @@
       if (isMobile()) { if (app.classList.contains('open')) closeMobileNav(); else openMobileNav(); return; }
       if (sbMode === 'pinned') { setSbMode('auto'); return; }
       setExp(!app.classList.contains('sb-exp'));
+      /* เปิดด้วยคีย์บอร์ด: ย้ายโฟกัสเข้าเมนู (ปุ่ม ≡ ถูกเมนูที่กางบังอยู่) — Esc กลับมาที่ปุ่มเดิม */
+      if (lastInput === 'key' && app.classList.contains('sb-exp')) { var first = sb.querySelector('.nav-a[aria-current="page"]') || sb.querySelector('.nav-a,.nav-g'); if (first && first.getClientRects().length) first.focus(); else $('sbPin').focus(); }
     };
     pin.onclick = function () { var toAuto = sbMode === 'pinned'; setSbMode(toAuto ? 'auto' : 'pinned'); if (toAuto) setExp(true); };
     $('sbClose').onclick = function () { closeMobileNav(); tg.focus(); };
     $('scrim').onclick = closeMobileNav;
-    sb.addEventListener('mouseenter', function () { if (isMobile() || sbMode === 'pinned') return; clearTimeout(expTimer); expTimer = setTimeout(function () { setExp(true); }, 70); });
-    sb.addEventListener('mouseleave', function () { if (isMobile() || sbMode === 'pinned') return; clearTimeout(expTimer);
-      expTimer = setTimeout(function () { if (lastInput === 'key' && sb.contains(document.activeElement)) return; setExp(false); }, 240); });
+    /* กางเมนูเมื่อเมาส์ “ขยับ” บนแถบเท่านั้น: เบราว์เซอร์ยิง mouseenter เองได้เมื่อหน้าถูกวาดใต้เคอร์เซอร์ที่จอดนิ่ง ทำให้เมนูกางค้างทับปุ่มในเนื้อหา */
+    var hovering = false, moved = false, px = null, py = null;
+    function collapseSoon() { if (colPending) return; clearTimeout(expTimer); colPending = true;
+      expTimer = setTimeout(function () { colPending = false; if (lastInput === 'key' && sb.contains(document.activeElement)) return; setExp(false); }, 240); }
+    sb.addEventListener('pointermove', function (e) { if (!moved || e.pointerType === 'touch' || isMobile() || sbMode === 'pinned' || (hovering && !colPending)) return;
+      hovering = true; clearTimeout(expTimer); colPending = false; expTimer = setTimeout(function () { setExp(true); }, 70); });
+    sb.addEventListener('mouseleave', function () { hovering = false; if (isMobile() || sbMode === 'pinned') return; colPending = false; collapseSoon(); });
     sb.addEventListener('focusin', function () { if (!isMobile() && lastInput === 'key') setExp(true); });
+    /* กลับมาใช้เมาส์นอกเมนู หรือ Tab ออกไปในเนื้อหา ขณะเมนูยังกาง → ย่อ ไม่ให้ค้างทับ */
+    /* “ขยับ” = ตำแหน่งเปลี่ยนจากครั้งก่อน: บางเบราว์เซอร์ยิง pointermove เองหนึ่งครั้งตอนวาดหน้า ทั้งที่ไม่มีใครแตะเมาส์ (ดักรอบ capture จึงรู้ก่อนตัวรับของแถบ) */
+    document.addEventListener('pointermove', function (e) { if (e.pointerType === 'touch') return;
+      moved = px !== null && (e.clientX !== px || e.clientY !== py); px = e.clientX; py = e.clientY; if (!moved) return;
+      lastInput = 'pointer'; if (!isMobile() && app.classList.contains('sb-exp') && !sb.contains(e.target)) collapseSoon(); }, true);
+    document.addEventListener('focusin', function (e) { if (!isMobile() && lastInput === 'key' && app.classList.contains('sb-exp') && !sb.contains(e.target)) setExp(false); });
     sb.addEventListener('focusout', function (e) { if (isMobile()) return; if (!sb.contains(e.relatedTarget) && !sb.matches(':hover')) setExp(false); });
     document.addEventListener('keydown', function (e) {
       lastInput = 'key';
@@ -1328,8 +1342,10 @@
     var pick = ctx.pick || function (p) { pickPoint(p.i, 'pin'); }, cur = null; ctx.single = [];
     if (ctx.layer) ctx.layer.remove(); ctx.layer = L.layerGroup().addTo(map);
     var z = map.getZoom(), cells = {};
+    /* หมุดเดี่ยววาดเหนือวงกลมตัวเลข (ชั้นของ Leaflet: ตัวเลข 600 · ป้ายชื่อ 650) — ไม่เช่นนั้นวงกลมของกลุ่มข้างเคียงบังหมุดจนกดไม่ได้ */
+    if (!map.getPane('lfPins')) map.createPane('lfPins').style.zIndex = 610;
     var one = function (p) {
-      var sel = p === cur, m = L.circleMarker([p.lat, p.lng], { radius: sel ? 11 : 8, color: sel ? '#14231d' : '#fff', weight: sel ? 3 : 2, fillColor: typeColor(p), fillOpacity: .95, bubblingMouseEvents: false });
+      var sel = p === cur, m = L.circleMarker([p.lat, p.lng], { pane: 'lfPins', radius: sel ? 11 : 8, color: sel ? '#14231d' : '#fff', weight: sel ? 3 : 2, fillColor: typeColor(p), fillOpacity: .95, bubblingMouseEvents: false });
       m.bindTooltip(el('span', { text: p.type + ' · ' + p.place + ' · ' + mLabel(p.month) }), { direction: 'top', offset: [0, -8] }); m.on('click', function () { pick(p); }); m.addTo(ctx.layer); ctx.single.push(p);
     };
     ctx.pts.forEach(function (p) { if (p.i === state.sel) { cur = p; return; } var q = map.project([p.lat, p.lng], z), k = Math.floor(q.x / 46) + ':' + Math.floor(q.y / 46); (cells[k] = cells[k] || []).push(p); });
@@ -1729,7 +1745,7 @@
       el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'โหมดหน้าจอ' }), el('p', { text: 'สลับระหว่างโหมดสว่างและโหมดมืด (ตามฟังก์ชันของระบบเดิม)' })]), segOf('โหมดหน้าจอ', [['light', 'สว่าง', 'sun'], ['dark', 'มืด', 'moon']], theme, setTheme)]),
       el('div', { class: 'card set', id: 'set-ai-fab' }, [el('div', {}, [el('h3', { text: 'ปุ่มผู้ช่วย AI' }), el('p', { text: 'เลือกรูปแบบปุ่ม (ปุ่มอยู่มุมขวาล่าง และย้ายไปแถบบนเองเมื่อจะบังเนื้อหา): รูปหุ่นยนต์ ปุ่มข้อความ “ถาม AI” หรือซ่อนไว้ (จำเฉพาะเบราว์เซอร์นี้) — ซ่อนแล้วยังเปิดผู้ช่วยได้จากปุ่มด้านขวานี้' })]),
         el('div', { class: 'set-ai' }, [fabModeCtl(), el('button', { type: 'button', class: 'btn sec', text: 'เปิดผู้ช่วย AI', onclick: function () { if (window.hubOpenChat) window.hubOpenChat(); } })])]),
-      el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'ภาษาของระบบ' }), el('p', { text: 'รุ่นทดลองนี้มีเฉพาะภาษาไทย · ระบบเดิมสลับ TH/EN ได้ — ยังไม่ได้แปลหน้ารวมรุ่นใหม่เป็นภาษาอังกฤษ' })]), el('span', { class: 'pill s-link', text: 'ไทย (TH)' })]),
+      el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'ภาษาของระบบ' }), el('p', { text: 'ขณะนี้มีเฉพาะภาษาไทย · ระบบเดิมสลับ TH/EN ได้ — หน้ารวมนี้ยังไม่ได้แปลเป็นภาษาอังกฤษ' })]), el('span', { class: 'pill s-link', text: 'ไทย (TH)' })]),
       el('div', { class: 'card set' }, [el('div', { style: 'flex-basis:100%' }, [el('h3', { text: 'หมวดที่แสดงในเมนู' }), el('p', { text: 'เอาเครื่องหมายออกเพื่อซ่อนหมวดที่ไม่ได้ใช้ (หน้าหลักและตั้งค่าระบบซ่อนไม่ได้ · หน้าที่ซ่อนยังเปิดจากลิงก์ตรงได้)' })]), checks]),
       el('div', { class: 'card set' }, [el('div', {}, [el('h3', { text: 'ล้างค่าที่บันทึกในเครื่องนี้' }), el('p', { text: 'คืนค่า Sidebar โหมดหน้าจอ และหมวดที่ซ่อน กลับเป็นค่าเริ่มต้น' })]),
         el('button', { type: 'button', class: 'btn sec', text: 'คืนค่าเริ่มต้น', onclick: function () { ['hub.sb', 'hub.hide', 'hub.theme', 'hub.mini', 'hub.aiFab', 'hub.chart', 'hub.chartLayout'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} }); hiddenCats = {}; setTheme('light', true); setSbMode('auto'); route(true); } })])]));
@@ -1987,7 +2003,7 @@
     if (o.subs && o.subs.length) kids.push(el('dl', { class: 'now-subs' }, o.subs.filter(Boolean).reduce(function (a, s) { a.push(el('div', {}, [el('dt', { text: s.l }), el('dd', { text: s.v })])); return a; }, [])));
     if (o.spark) kids.push(el('div', { class: 'now-spark' }, [spark(o.spark.vals, o.color, o.spark.aria), el('span', { text: o.spark.cap })]));
     kids.push(el('p', { class: 'now-note' }, [xChip(o.st || { c: 'file' }), el('span', { text: o.note || '' })]));
-    return el('a', { class: 'card now', href: '#' + o.page, style: '--accent:' + o.color, 'aria-label': o.title + ' — เปิดรายละเอียด' }, kids);
+    return el('a', { class: 'card now', href: '#' + o.page, style: '--accent:' + o.color }, kids);      /* ชื่อของลิงก์ = ข้อความบนการ์ด (รวมตัวเลข) */
   }
   function incRows(test) { var d = extra('incidentsDaily'); return d ? d.rows.filter(test) : []; }
   function incSum(rows) { var o = { n: 0, inj: 0, v: 0, g: 0, p: 0 }; rows.forEach(function (r) { o.n += r.count; o.inj += r.injured; if (r.type === V) o.v += r.count; else if (r.type === G) o.g += r.count; else if (r.type === P) o.p += r.count; }); return o; }
@@ -2646,7 +2662,7 @@
     draw(); return wrap;
   }
   function itemCard(o) {
-    return el('article', { class: 'card it', tabindex: '0', role: 'button', 'aria-label': o.title + ' — ดูรายละเอียด', onclick: o.open, onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.open(); } } },
+    return el('article', { class: 'card it', tabindex: '0', role: 'button', onclick: o.open, onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.open(); } } },
       [o.noPic ? null : pic(o.img, o.title), el('div', { class: 'it-b' }, [o.tag ? el('span', { class: 'tag', text: o.tag }) : null, el('h4', { text: o.title }), o.sub ? el('p', { text: o.sub }) : null, o.meta ? el('p', { class: 'src', text: o.meta }) : null])]);
   }
   function liveNote(d, key) { return el('p', { class: 'src', text: 'อ่านจากแท็บ “' + DS[key].tab + '” เมื่อ ' + pad2(d.at.getHours()) + ':' + pad2(d.at.getMinutes()) + ' น. (เวลาเครื่อง)' }); }
@@ -2956,7 +2972,7 @@
     var log = el('div', { class: 'chat-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'ข้อความสนทนา' }), inp = el('textarea', { rows: '1', placeholder: 'เช่น อุบัติเหตุเดือนนี้เทียบเดือนก่อน', 'aria-label': 'คำถาม', maxlength: '500' });
     var send = el('button', { type: 'submit', class: 'btn', text: 'ส่ง' }), quick = el('div', { class: 'chat-quick' });
     var robot = function (cls) { return el('img', { class: cls, src: ROBOT_SRC, alt: '', width: '256', height: '256', decoding: 'async', draggable: 'false' }); };
-    var fab = el('button', { type: 'button', id: 'chatFab', class: 'chat-fab mode-' + fabMode(), 'aria-label': 'เปิดผู้ช่วย AI (ถาม AI)', title: 'ถาม AI', 'aria-expanded': 'false', 'aria-controls': 'chatPanel', hidden: fabMode() === 'hidden' ? '' : null }, [robot('fab-bot'), el('span', { class: 'fab-t', text: 'ถาม AI' })]);
+    var fab = el('button', { type: 'button', id: 'chatFab', class: 'chat-fab mode-' + fabMode(), 'aria-label': 'ถาม AI — เปิดผู้ช่วย AI', title: 'ถาม AI', 'aria-expanded': 'false', 'aria-controls': 'chatPanel', hidden: fabMode() === 'hidden' ? '' : null }, [robot('fab-bot'), el('span', { class: 'fab-t', text: 'ถาม AI' })]);
     var slot = el('div', { class: 'ai-slot mode-' + fabMode(), id: 'aiSlot' }, [fab]), place = fabPlacer(fab);
     document.addEventListener('visibilitychange', function () { document.body.classList.toggle('tab-hidden', document.hidden); });     // หยุดการเคลื่อนไหวเมื่อสลับแท็บ
     var closeB = el('button', { type: 'button', class: 'chat-x', 'aria-label': 'ปิดหน้าต่างแชต', title: 'ปิดหน้าต่างแชต', text: '×' }), scope = el('span', { class: 'chat-scope' });
@@ -3216,7 +3232,7 @@
   /* รอบ 12: ข้อความท้ายหน้าตามสถานะจริง — ก่อน Login แสดงเฉพาะสถิติรวม · หลัง Login มีข้อมูลภายในบางส่วน และแบบฟอร์มภายในบางรายการยังไม่เปิดบันทึก */
   var FOOT0 = null;
   function footText() { var f = document.querySelector('.foot'); if (!f) return; if (FOOT0 == null) FOOT0 = f.textContent;
-    f.textContent = AUTH.on && AUTH.user ? 'หน้ารวมรุ่นทดลอง (Preview) · ข้อมูลภายในสำหรับเจ้าหน้าที่ที่เข้าสู่ระบบ — ห้ามเผยแพร่ภาพ/รายการต่อ · บางหมวดเป็นไฟล์สรุปตามวันที่ที่ระบุ · แบบฟอร์มภายในบางรายการยังไม่เปิดบันทึก · ระบบต้นทางทุกระบบยังทำงานตามเดิม' : FOOT0; }
+    f.textContent = AUTH.on && AUTH.user ? (window.__HUB_PREVIEW__ ? 'หน้ารวมรุ่นทดลอง (Preview) · ' : '') + 'ข้อมูลภายในสำหรับเจ้าหน้าที่ที่เข้าสู่ระบบ — ห้ามเผยแพร่ภาพ/รายการต่อ · บางหมวดเป็นไฟล์สรุปตามวันที่ที่ระบุ · แบบฟอร์มภายในบางรายการยังไม่เปิดบันทึก · ระบบต้นทางทุกระบบยังทำงานตามเดิม' : FOOT0; }
   function userBox() {
     footText();
     var old = $('userBox'); if (old) old.remove(); if (!AUTH.on || !AUTH.user) return;

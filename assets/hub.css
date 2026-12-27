@@ -290,6 +290,8 @@ html[data-theme="dark"] .sh-M{background:#4a3a10;color:#ffe29a}html[data-theme="
 .map-side{padding:14px 16px;display:flex;flex-direction:column;gap:12px;min-width:0;max-height:660px}
 .map-stage{position:relative}
 .map-stage,.map-detail{scroll-margin:calc(var(--tb) + 10px) 0 10px}
+/* โฟกัสด้วยคีย์บอร์ดต้องไม่จบอยู่ใต้แถบบน (:where = ไม่ทับกฎเฉพาะจุด) */
+.view :where(a,button,input,select,textarea,summary,[tabindex]){scroll-margin-top:calc(var(--tb) + 8px)}
 .map-home{position:absolute;top:10px;right:10px;z-index:1;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:6px 12px;border:1px solid #b9c7c0;border-radius:10px;background:#fff;color:#14231d;font:inherit;font-size:.88rem;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.22);cursor:pointer}
 .map-home[hidden]{display:none}
 .chip{font-size:.86rem;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:5px 12px;cursor:pointer;color:var(--ink);min-height:34px}
@@ -331,8 +333,9 @@ html[data-theme="dark"] .sh-M{background:#4a3a10;color:#ffe29a}html[data-theme="
 /* ---------- responsive ---------- */
 @media (max-width:1180px){.kgs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:980px){
-  .sb{width:min(var(--sbw),86vw);transform:translateX(-102%);transition:transform .22s ease;box-shadow:none}
-  .app.open .sb{transform:none;box-shadow:0 0 40px rgba(0,0,0,.35)}
+  /* ปิดอยู่ = visibility:hidden ลิงก์ในเมนูที่อยู่นอกจอจะไม่รับ Tab */
+  .sb{width:min(var(--sbw),86vw);transform:translateX(-102%);visibility:hidden;transition:transform .22s ease,visibility 0s linear .22s;box-shadow:none}
+  .app.open .sb{transform:none;visibility:visible;transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.35)}
   .main,.app.sb-pinned .main{margin-left:0}
   .sb-pin{display:none}.sb-close{display:grid}
   .view{padding:16px 14px 32px}
@@ -361,7 +364,7 @@ html[data-theme="dark"] .sh-M{background:#4a3a10;color:#ffe29a}html[data-theme="
   .entry dl{grid-template-columns:1fr}
   .entry dt{margin-top:4px}
 }
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.sb,.main,.nav-g .chev,.kg{transition:none}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.sb,.app.open .sb,.main,.nav-g .chev,.kg{transition:none}}
 @media print{.sb,.topbar,.scrim,.foot{display:none}.main{margin:0}.view{padding:0}}
 
 /* ---------- รอบ 4 ---------- */
