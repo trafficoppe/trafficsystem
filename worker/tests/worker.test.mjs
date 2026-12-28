@@ -159,7 +159,8 @@ r = await run('/api/img?id=' + encodeURIComponent('https://evil.example/x.png'),
 r = await run('/api/stats', { cookie: U }); const S = r.j;
 ok('สถิติสด: เหตุการณ์รายวัน + checkedAt = เวลาที่อ่าน + complete', S.incidentsDaily.complete === true && S.incidentsDaily.checkedAt === '2026-11-15 19:00' && S.incidentsDaily.lastEntry === '2026-11-15' && S.incidentsDaily.lastRecordedAt === '2026-11-15 09:10' && S.incidents.total === 3 && S.incidents.injuredTotal === 3);
 ok('สถิติสด: รถเข้า ตัดแถวทดสอบ 16–17 ก.ย. · รวมประตู · ตัวเลขมีจุลภาค', S.gate.daily.length === 2 && S.gate.daily[0].cars === 1200 && S.gate.daily[1].motorcycles === 230 && S.gate.monthly[0].days === 2 && S.gate.updated === '2026-11-15 17:00');
-ok('สถิติสด: Lost & Found รายวัน (LF_New) แยกจากยอดรายปี/สถานะ (แท็บรวม)', S.lostfoundDaily.rows.length === 2 && S.lostfoundDaily.rows[1].lost === 1 && S.lostfoundDaily.rows[0].returnForms === 1 && S.lostfound.total === 3 && S.lostfound.returned === 1 && S.lostfoundStatus.monthly.length === 2);
+// รอบ 15.7: แถวใน LF_New ที่เลขอ้างอิงใช้ไม่ได้และแท็บรายปีไม่มี (PKP-MOCK-3) เดิมอยู่ในยอดรายวันแต่หายจากยอดรายปี → นับทั้งสองยอดด้วยเวลาบันทึก และรายงาน badRef
+ok('สถิติสด: Lost & Found รายวัน (LF_New) แยกจากยอดรายปี/สถานะ (แท็บรวม)', S.lostfoundDaily.rows.length === 2 && S.lostfoundDaily.rows[1].lost === 1 && S.lostfoundDaily.rows[0].returnForms === 1 && S.lostfound.total === 4 && S.lostfound.returned === 2 && S.lostfound.quality.badRef === 1 && S.lostfoundStatus.monthly.length === 2);
 sourceDown = true; _reset(); r = await run('/api/stats', { cookie: U }); ok('สถิติสด: อ่านต้นทางไม่ได้ → ไม่มีส่วนนั้น + รหัสสาเหตุ (ไม่ส่ง 0)', r.s === 200 && !r.j.incidentsDaily && r.j.errors.incidents === 'source-private'); sourceDown = false; _reset();
 
 // ---------- รายชื่อเวร ----------

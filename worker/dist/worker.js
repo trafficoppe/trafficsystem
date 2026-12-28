@@ -871,9 +871,11 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     const lfy = [...new Set(lf.monthly.map((r) => r.month.slice(0, 4)))];
     if (lfy.length > 1) lfy.forEach((y) => {
       const be = String(+y + 543), yy = (lf.years || []).filter((x) => x.year === be)[0];
-      add("Lost & Found", "\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + be + " \u0E40\u0E17\u0E48\u0E32\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", lfLine(lf.monthly.filter((r) => r.month.slice(0, 4) === y)) + (yy && yy.source !== "tab" ? " \u2014 \u0E1B\u0E35\u0E19\u0E35\u0E49" + (yy.tab === "empty" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E27\u0E48\u0E32\u0E07" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35") + " \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E08\u0E32\u0E01 LF_New \u0E44\u0E21\u0E48\u0E23\u0E27\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E32\u0E01\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E40\u0E14\u0E34\u0E21" : yy && yy.added ? " \u2014 \u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 " + n(yy.added) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19 LF_New \u0E19\u0E31\u0E1A\u0E23\u0E27\u0E21\u0E43\u0E2B\u0E49\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A\u0E0B\u0E49\u0E33" : ""), asOf);
+      add("Lost & Found", "\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + be + " \u0E40\u0E17\u0E48\u0E32\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", lfLine(lf.monthly.filter((r) => r.month.slice(0, 4) === y)) + (yy && yy.source !== "tab" ? " \u2014 \u0E1B\u0E35\u0E19\u0E35\u0E49" + (yy.tab === "empty" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E27\u0E48\u0E32\u0E07" : yy.tab === "year" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E21\u0E35\u0E41\u0E15\u0E48\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E02\u0E2D\u0E07\u0E1B\u0E35\u0E2D\u0E37\u0E48\u0E19" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35") + " \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E08\u0E32\u0E01 LF_New \u0E44\u0E21\u0E48\u0E23\u0E27\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E32\u0E01\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E40\u0E14\u0E34\u0E21" : yy && yy.added ? " \u2014 \u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 " + n(yy.added) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19 LF_New \u0E19\u0E31\u0E1A\u0E23\u0E27\u0E21\u0E43\u0E2B\u0E49\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A\u0E0B\u0E49\u0E33" : ""), asOf);
     });
     add("Lost & Found", "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + mTh(lf.monthly[0].month) + " \u2013 " + mTh(lf.monthly[lf.monthly.length - 1].month) + ")", "\u0E23\u0E27\u0E21 " + n(lf.total) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u2014 \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(lf.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"]) + ", \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(lf.byType["\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07"]) + ", \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(lf.byType["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19"]) + " \u0E09\u0E1A\u0E31\u0E1A \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30 \u201C\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u201D " + n(lf.returned) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 (\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E01\u0E31\u0E1A\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E23\u0E31\u0E1A\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02)", asOf);
+    const lq = lf.quality || {}, qT = [lq.dupRefs ? "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E0B\u0E49\u0E33 " + n(lq.dupRefs) + " \u0E40\u0E25\u0E02 \u0E19\u0E31\u0E1A\u0E40\u0E25\u0E02\u0E25\u0E30 1 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E41\u0E25\u0E49\u0E27" : "", lq.openN ? "\u0E40\u0E25\u0E02\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E19\u0E41\u0E15\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19\u0E41\u0E25\u0E30\u0E22\u0E31\u0E07\u0E15\u0E31\u0E14\u0E2A\u0E34\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 " + n(lq.openN) + " \u0E40\u0E25\u0E02 \u0E23\u0E2D\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" : "", lq.badRef ? "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E43\u0E0A\u0E49\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 " + n(lq.badRef) + " \u0E41\u0E16\u0E27 \u0E19\u0E31\u0E1A\u0E41\u0E22\u0E01\u0E41\u0E16\u0E27" : ""].filter(Boolean);
+    if (qT.length) add("Lost & Found", "\u0E04\u0E38\u0E13\u0E20\u0E32\u0E1E\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", qT.join(" \xB7 "), asOf);
   }
   const g = M.gate;
   if (g && g.monthly && use.has("gate")) {
@@ -1222,7 +1224,7 @@ var Err = class extends Error {
     this.extra = extra;
   }
 };
-var WORKER_REV = "r15.4";
+var WORKER_REV = "r15.7";
 var SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin", "x-hub-rev": WORKER_REV };
 var redact = (t) => String(t == null ? "" : t).replace(/https?:\/\/[^\s'")]+/g, "<url>").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "<email>").replace(/[A-Za-z0-9_-]{24,}/g, "<id>").replace(/\d{6,}/g, "<n>");
 var DIAG_ROUTES = /* @__PURE__ */ new Set(["/api/stats", "/api/data", "/api/img", "/api/chat", "/api/me", "/api/login", "/api/logout", "/api/roster", "/api/health", "/api/relay"]);
@@ -1896,11 +1898,12 @@ var BUILD = {
   },
   async lostfound(env, deps) {
     const t = await table(env, "lostfound", deps);
-    const out = pick(t, { at: "Timestamp", ref: "RefCode", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", name: "\u0E0A\u0E37\u0E48\u0E2D-\u0E19\u0E32\u0E21\u0E2A\u0E01\u0E38\u0E25", personType: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E1A\u0E38\u0E04\u0E04\u0E25", unit: "\u0E04\u0E13\u0E30/\u0E2B\u0E19\u0E48\u0E27\u0E22\u0E07\u0E32\u0E19", phone: "\u0E40\u0E1A\u0E2D\u0E23\u0E4C\u0E42\u0E17\u0E23", date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E40\u0E01\u0E34\u0E14\u0E40\u0E2B\u0E15\u0E38", time: "\u0E40\u0E27\u0E25\u0E32", detail: "\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14", place: "\u0E2A\u0E16\u0E32\u0E19\u0E17\u0E35\u0E48", img: "URL \u0E23\u0E39\u0E1B\u0E20\u0E32\u0E1E", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30", action: "\u0E01\u0E32\u0E23\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23", updatedAt: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15" }, ["at", "ref", "type"]).map((r) => {
+    const ALL = pick(t, { at: "Timestamp", ref: "RefCode", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", name: "\u0E0A\u0E37\u0E48\u0E2D-\u0E19\u0E32\u0E21\u0E2A\u0E01\u0E38\u0E25", personType: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E1A\u0E38\u0E04\u0E04\u0E25", unit: "\u0E04\u0E13\u0E30/\u0E2B\u0E19\u0E48\u0E27\u0E22\u0E07\u0E32\u0E19", phone: "\u0E40\u0E1A\u0E2D\u0E23\u0E4C\u0E42\u0E17\u0E23", date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E40\u0E01\u0E34\u0E14\u0E40\u0E2B\u0E15\u0E38", time: "\u0E40\u0E27\u0E25\u0E32", detail: "\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14", place: "\u0E2A\u0E16\u0E32\u0E19\u0E17\u0E35\u0E48", img: "URL \u0E23\u0E39\u0E1B\u0E20\u0E32\u0E1E", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30", action: "\u0E01\u0E32\u0E23\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23", updatedAt: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15" }, ["at", "ref", "type"]).map((r) => {
       const o = { ...r, at: normDT(r.at), date: normDT(r.date).slice(0, 10) || r.date, updatedAt: normDT(r.updatedAt) || r.updatedAt, images: images(r.img) };
       delete o.img;
       return o;
-    }).filter((r) => r.at);
+    });
+    const out = lfRecords(t).map((x) => ({ ...ALL[x.idx], type: x.type, status: x.status, day: x.d, images: [...new Set(x.all.flatMap((i) => ALL[i].images))], ...x.all.length > 1 ? { srcRows: x.all.length, conf: x.conf } : {} })).filter((r) => r.at);
     await remember(env, out.flatMap((r) => r.images), deps);
     return out;
   },
@@ -2050,53 +2053,121 @@ async function login(request, env, deps, net) {
   ]);
   return json({ ok: true, user: { name: me.name, unit: me.unit, role } }, 200, { "set-cookie": setCookie(tok, hours * 3600) });
 }
-var lfRows = (nw) => pick(nw, { at: "Timestamp", ref: "RefCode", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30" }, ["ref", "type"]).map((r) => {
-  const m = /^.{4}(\d{2})(\d{2})(\d{2})/.exec(r.ref || "");
-  return { ...r, d: m ? normDT("20" + m[1] + "-" + m[2] + "-" + m[3]).slice(0, 10) : "" };
-});
+var LF_PRE = { LOS: "\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22", FND: "\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07", PKP: "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19" };
+function lfRef(v) {
+  const key = str(v).normalize("NFKC").replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-").replace(/[\s\u200B-\u200D\uFEFF]/g, "").toUpperCase();
+  if (!/[A-Z0-9\u0E01-\u0E2E]/.test(key) || /^ไม่มี/.test(key)) return { key: "", ok: false, d: "", type: "" };
+  const m = /^([A-Z]{2,5})-(\d{2})(\d{2})(\d{2})-[A-Z0-9]{3,12}$/.exec(key), d = m ? "20" + m[2] + "-" + m[3] + "-" + m[4] : "", t = d ? /* @__PURE__ */ new Date(d + "T00:00:00Z") : null;
+  const ok = !!t && !Number.isNaN(+t) && t.toISOString().slice(0, 10) === d;
+  return { key, ok, d: ok ? d : "", type: ok ? LF_PRE[m[1]] || "" : "" };
+}
+var lfStamp = (s) => {
+  const d = normDT(s), m = /:(\d{2}):(\d{2})\s*$/.exec(str(s));
+  return d ? d + (m ? ":" + m[2] : "") : "";
+};
+function lfResolve(G, ref) {
+  const last = G[G.length - 1], uniq = (k) => [...new Set(G.map((r) => str(r[k])))], conf = [], up = G.map((r) => lfStamp(r.upd)), mx = up.reduce((a, b) => b > a ? b : a, ""), top = G.filter((r, i) => up[i] === mx), newest = !!mx && new Set(top.map((r) => r.status)).size === 1, base = newest ? top[top.length - 1] : last;
+  let type = base.type, status = base.status;
+  if (uniq("type").length > 1) {
+    const by = ref.type && uniq("type").includes(ref.type) ? "prefix" : "";
+    if (by) type = ref.type;
+    conf.push({ f: "type", by });
+  }
+  if (uniq("status").length > 1) conf.push({ f: "status", by: newest ? "updated" : "" });
+  if (G.some((r) => r.at && ref.d && r.at.slice(0, 10) !== ref.d) && new Set(G.map((r) => (r.at || "").slice(0, 10))).size > 1) conf.push({ f: "date", by: "ref" });
+  return { base, type, status, conf };
+}
+function lfRecords(nw) {
+  const R = pick(nw, { at: "Timestamp", ref: "RefCode", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30", upd: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15" }, ["ref", "type"]).map((r, idx) => ({ ...r, at: normDT(r.at), R: lfRef(r.ref), idx })), G = {}, out = [];
+  R.forEach((r) => {
+    if (r.R.ok) {
+      if (G[r.R.key]) {
+        G[r.R.key].push(r);
+        return;
+      }
+      G[r.R.key] = [r];
+    }
+    out.push(r);
+  });
+  return out.map((r) => {
+    const g = r.R.ok ? G[r.R.key] : [r], x = lfResolve(g, r.R);
+    return { key: r.R.key, ok: r.R.ok, d: r.R.ok ? r.R.d : r.at.slice(0, 10), at: g.reduce((a, y) => y.at && (!a || y.at < a) ? y.at : a, ""), type: x.type, status: x.status, idx: x.base.idx, all: g.map((y) => y.idx), conf: x.conf };
+  });
+}
 function lfMerge(tabs, nw) {
-  const N = nw ? lfRows(nw) : [], newFrom = N.reduce((a, r) => {
-    const d = normDT(r.at).slice(0, 10);
+  const N = nw ? lfRecords(nw) : [], newFrom = N.reduce((a, r) => {
+    const d = r.at.slice(0, 10);
     return d && (!a || d < a) ? d : a;
-  }, ""), years = {}, rows = [], inTab = {}, noRef = {}, empty = {};
-  let noYear = 0;
+  }, ""), years = {}, rows = [], noRef = {}, empty = {}, byKey = {}, conflicts = [];
+  let noYear = 0, wrongYear = 0, badRef = 0, dupRefs = 0, dupRows = 0, crossDiff = 0;
   const put = (y, source, r) => {
-    const o = years[y] = years[y] || { year: y, source, rows: 0, ...empty[y] ? { tab: "empty" } : {} };
+    const o = years[y] = years[y] || { year: y, source, rows: 0, ...empty[y] ? { tab: empty[y] } : {} };
     o.rows++;
     rows.push({ d: r.d, type: r.type, status: r.status });
     return o;
   }, beY = (d) => String(+d.slice(0, 4) + 543);
+  const dup = (key, n2, conf, src) => {
+    if (n2 > 1) {
+      dupRefs++;
+      dupRows += n2 - 1;
+    }
+    if (conf.length) conflicts.push({ ref: key, rows: n2, src, items: conf });
+  };
+  const good = {}, raw = {};
+  N.forEach((r) => {
+    if (r.ok) good[r.key] = r;
+    else if (r.key) (raw[r.key] = raw[r.key] || []).push(r);
+    if (r.ok) dup(r.key, r.all.length, r.conf, "LF_New");
+  });
   tabs.forEach(({ be, t }) => {
-    if (!t.rows.length) {
+    const byRef = t.head.includes("\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07"), L = !t.rows.length ? [] : pick(t, { date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30", be: "\u0E1B\u0E35 \u0E1E.\u0E28.", ref: "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07" }, ["date", "type", "status"]).map((r) => ({ ...r, d: normDT(r.date).slice(0, 10), R: lfRef(r.ref) })).filter((r) => r.d), G = {};
+    const yOf = (r) => r.R.ok ? beY(r.R.d) : (/(\d{4})/.exec(r.be || "") || [])[1] || beY(r.d), own = L.filter((r) => yOf(r) === be);
+    wrongYear += L.length - own.length;
+    if (!own.length) {
       if (!newFrom || newFrom > +be - 543 + "-01-01") throw new Err(502, "source-empty");
-      empty[be] = true;
+      empty[be] = L.length ? "year" : "empty";
       return;
     }
-    const byRef = t.head.includes("\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07");
-    pick(t, { date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17", status: "\u0E2A\u0E16\u0E32\u0E19\u0E30", be: "\u0E1B\u0E35 \u0E1E.\u0E28.", ref: "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07" }, ["date", "type", "status"]).forEach((r) => {
-      r.d = normDT(r.date).slice(0, 10);
-      if (!r.d) return;
-      const y = (/(\d{4})/.exec(r.be || "") || [])[1] || beY(r.d);
+    own.forEach((r) => {
+      const y = be;
       if (!byRef) noRef[y] = true;
-      else if (r.ref) inTab[r.ref] = (inTab[r.ref] || 0) + 1;
-      put(y, "tab", r);
+      if (r.R.ok) {
+        if (G[r.R.key]) {
+          G[r.R.key].push(r);
+          return;
+        }
+        G[r.R.key] = [r];
+        r.y = y;
+      } else if (r.R.key) {
+        const q = raw[r.R.key];
+        if (q && q.length) q.shift().used = true;
+      }
+      if (!r.R.ok) put(y, "tab", r);
+    });
+    Object.keys(G).forEach((key) => {
+      if (byKey[key]) return;
+      const g = G[key], n2 = good[key], x = lfResolve(g, g[0].R);
+      byKey[key] = true;
+      if (n2) {
+        if (n2.type !== x.type || n2.status !== x.status || x.conf.length) crossDiff++;
+        if (g.length > 1 && n2.all.length < 2) dup(key, g.length, [], "tab");
+      } else dup(key, g.length, x.conf, "tab");
+      put(g[0].y, "tab", { d: g[0].R.d, type: n2 ? n2.type : x.type, status: n2 ? n2.status : x.status });
     });
   });
   N.forEach((r) => {
     if (!r.d) {
-      if (r.ref) noYear++;
+      noYear++;
       return;
     }
-    if (inTab[r.ref] > 0) {
-      inTab[r.ref]--;
-      return;
-    }
+    if (r.used || r.ok && byKey[r.key]) return;
     const y = beY(r.d);
     if (noRef[y]) return;
+    if (!r.ok) badRef++;
     const o = put(y, "LF_New", r);
     if (o.source === "tab") o.added = (o.added || 0) + 1;
   });
-  return { rows, years: Object.keys(years).sort().map((y) => years[y]), noYear, newFrom };
+  return { rows, years: Object.keys(years).sort().map((y) => years[y]), noYear, newFrom, dupRefs, dupRows, crossDiff, wrongYear, badRef, conflicts };
 }
 var mapSt = { "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27": "returned", "\u0E0A\u0E48\u0E27\u0E22\u0E2B\u0E32\u0E41\u0E25\u0E49\u0E27\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E1E\u0E1A": "searching", "\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E32\u0E23\u0E31\u0E1A\u0E04\u0E37\u0E19": "unclaimed", "\u0E23\u0E2D\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23": "waiting" };
 var STATS_SCOPES = { cctv: ["cctv"], all: ["incidents", "lostfound", "lostfoundYear", "gate", "studentMoto", "ruenthai", "anywheel", "cctv"], core: ["incidents", "lostfound", "lostfoundYear", "gate"], inc: ["incidents"], rest: ["lostfound", "lostfoundYear", "gate"], private: ["studentMoto", "ruenthai"], aw: ["anywheel"] };
@@ -2123,7 +2194,7 @@ async function lkgPut(env, k, cfg, at, frag, deps) {
   }
 }
 var STATS_TTL = 12e4;
-var STATS_SCHEMA = "s12";
+var STATS_SCHEMA = "s13";
 var PART_SRC = { cctv: "cctv", incidents: "incidents", lostfound: "lostfound", lostfoundYear: "lfYear", gate: "gate", studentMoto: "studentMoto", ruenthai: "ruenthai", anywheel: "anywheel" };
 var cacheEpoch = 0;
 var hashStr = (t) => {
@@ -2162,14 +2233,16 @@ async function liveStats(env, deps, scope) {
     return at;
   };
   P.lostfound = async (out) => {
-    const t = await table(env, "lostfound", deps), rd = bkk(t.at), rows = pick(t, { at: "Timestamp", type: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17" }, ["at", "type"]).map((r) => ({ d: normDT(r.at), type: r.type })).filter((r) => r.d), day = {};
+    const t = await table(env, "lostfound", deps), rd = bkk(t.at);
+    pick(t, { at: "Timestamp" }, ["at"]);
+    const rows = lfRecords(t).filter((r) => r.d), day = {};
     let last = "";
     rows.forEach((r) => {
-      const d = r.d.slice(0, 10), o = day[d] = day[d] || { date: d, lost: 0, found: 0, returnForms: 0 };
+      const d = r.d, o = day[d] = day[d] || { date: d, lost: 0, found: 0, returnForms: 0 };
       if (r.type === "\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22") o.lost++;
       else if (r.type === "\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07") o.found++;
       else if (r.type === "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19") o.returnForms++;
-      if (r.d > last) last = r.d;
+      if (r.at > last) last = r.at;
     });
     const ds = Object.keys(day).sort();
     out.lostfoundDaily = { from: ds[0] || "", rows: ds.map((d) => day[d]), checkedAt: rd, lastEntry: last.slice(0, 10), lastRecordedAt: last, complete: true, source: "Sheet \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 \u2192 LF_New (\u0E2D\u0E48\u0E32\u0E19\u0E1C\u0E48\u0E32\u0E19\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25)" };
@@ -2190,12 +2263,12 @@ async function liveStats(env, deps, scope) {
       })
     ]);
     try {
-      if (nw) lfRows(nw);
+      if (nw) lfRecords(nw);
     } catch (e) {
       nw = null;
       fillErr = e.code;
     }
-    const { rows, years, noYear, newFrom } = lfMerge(tabs.map((t, i) => ({ be: (/^lfYear(\d{4})$/.exec(keys[i]) || [])[1] || "2569", t })), nw), at = Math.min(...tabs.map((t) => t.at), ...nw ? [nw.at] : []);
+    const { rows, years, newFrom, ...Q } = lfMerge(tabs.map((t, i) => ({ be: (/^lfYear(\d{4})$/.exec(keys[i]) || [])[1] || "2569", t })), nw), at = Math.min(...tabs.map((t) => t.at), ...nw ? [nw.at] : []);
     const rd = bkk(at), byType = {}, byStatus = {}, mon = {}, st = {}, day = {};
     let last = "";
     rows.forEach((x) => {
@@ -2204,15 +2277,16 @@ async function liveStats(env, deps, scope) {
       const s = r.status || "(\u0E27\u0E48\u0E32\u0E07)";
       byStatus[s] = (byStatus[s] || 0) + 1;
       (mon[r.m] = mon[r.m] || {})[r.type] = (mon[r.m][r.type] || 0) + 1;
-      const dd = day[r.d] = day[r.d] || { date: r.d, lost: 0, found: 0 };
+      const dd = day[r.d] = day[r.d] || { date: r.d, lost: 0, found: 0, returnForms: 0 };
       if (r.type === "\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22") dd.lost++;
       else if (r.type === "\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07") dd.found++;
+      else if (r.type === "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19") dd.returnForms++;
       const o = st[r.m] = st[r.m] || { month: r.m, returned: 0, searching: 0, unclaimed: 0, waiting: 0, blank: 0 };
       o[mapSt[r.status] || "blank"]++;
       if (r.m > last) last = r.m;
     });
     const months = Object.keys(mon).sort();
-    out.lostfound = { total: rows.length, byType, byStatus, returned: byStatus["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27"] || 0, monthly: months.map((m) => ({ month: m, byType: mon[m] })), daily: Object.keys(day).sort().map((d) => day[d]), years, quality: { noYear, fillErr, newFrom }, range: { from: months[0] || "", to: last }, updated: rd, readAt: rd };
+    out.lostfound = { total: rows.length, byType, byStatus, returned: byStatus["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27"] || 0, monthly: months.map((m) => ({ month: m, byType: mon[m] })), daily: Object.keys(day).sort().map((d) => day[d]), years, quality: { ...Q, conflicts: Q.conflicts.slice(0, 50), conflictN: Q.conflicts.length, openN: Q.conflicts.filter((c) => c.items.some((i) => !i.by)).length, fillErr, newFrom }, range: { from: months[0] || "", to: last }, updated: rd, readAt: rd };
     out.lostfoundStatus = { monthly: months.map((m) => st[m]), total: rows.length };
     return at;
   };
@@ -3090,6 +3164,9 @@ export {
   handle,
   ipNum,
   lfMerge,
+  lfRecords,
+  lfRef,
+  lfResolve,
   logErr,
   network,
   normDT,

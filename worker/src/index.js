@@ -7,7 +7,7 @@ const REPO = 'https://raw.githubusercontent.com/trafficoppe/trafficsystem/';
 const COOKIE = '__Host-hub_s';
 const BKK = 7 * 3600e3;
 export class Err extends Error { constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra; } }
-export const WORKER_REV = 'r15.4';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
+export const WORKER_REV = 'r15.7';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
 const SEC = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin', 'x-hub-rev': WORKER_REV };
 // รอบ 14.1: บันทึกข้อผิดพลาดแบบมีโครงสร้าง (ดูได้จาก real-time logs ของ Pages) — ตัด URL/รหัสยาว/ตัวเลขยาว/อีเมลออกก่อนบันทึก · ไม่บันทึก cookie/token/ข้อมูลดิบ/ข้อมูลบุคคล
 const redact = (t) => String(t == null ? '' : t).replace(/https?:\/\/[^\s'")]+/g, '<url>').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>').replace(/[A-Za-z0-9_-]{24,}/g, '<id>').replace(/\d{6,}/g, '<n>');
@@ -364,8 +364,10 @@ const BUILD = {
   },
   async lostfound(env, deps) {
     const t = await table(env, 'lostfound', deps);
-    const out = pick(t, { at: 'Timestamp', ref: 'RefCode', type: 'ประเภท', name: 'ชื่อ-นามสกุล', personType: 'ประเภทบุคคล', unit: 'คณะ/หน่วยงาน', phone: 'เบอร์โทร', date: 'วันที่เกิดเหตุ', time: 'เวลา', detail: 'รายละเอียด', place: 'สถานที่', img: 'URL รูปภาพ', status: 'สถานะ', action: 'การดำเนินการ', updatedAt: 'วันที่อัปเดต' }, ['at', 'ref', 'type'])
-      .map((r) => { const o = { ...r, at: normDT(r.at), date: normDT(r.date).slice(0, 10) || r.date, updatedAt: normDT(r.updatedAt) || r.updatedAt, images: images(r.img) }; delete o.img; return o; }).filter((r) => r.at);
+    const ALL = pick(t, { at: 'Timestamp', ref: 'RefCode', type: 'ประเภท', name: 'ชื่อ-นามสกุล', personType: 'ประเภทบุคคล', unit: 'คณะ/หน่วยงาน', phone: 'เบอร์โทร', date: 'วันที่เกิดเหตุ', time: 'เวลา', detail: 'รายละเอียด', place: 'สถานที่', img: 'URL รูปภาพ', status: 'สถานะ', action: 'การดำเนินการ', updatedAt: 'วันที่อัปเดต' }, ['at', 'ref', 'type'])
+      .map((r) => { const o = { ...r, at: normDT(r.at), date: normDT(r.date).slice(0, 10) || r.date, updatedAt: normDT(r.updatedAt) || r.updatedAt, images: images(r.img) }; delete o.img; return o; });
+    // รอบ 15.7: เลขอ้างอิงซ้ำ = การ์ดเดียว (ใช้แถวเดียวกับที่ใช้นับยอด รวมภาพของทุกแถว) · day = วันที่ที่ใช้นับ · srcRows/conf = บอกผู้ใช้ว่าต้นทางมีหลายแถวและเรื่องใดไม่ตรงกัน
+    const out = lfRecords(t).map((x) => ({ ...ALL[x.idx], type: x.type, status: x.status, day: x.d, images: [...new Set(x.all.flatMap((i) => ALL[i].images))], ...(x.all.length > 1 ? { srcRows: x.all.length, conf: x.conf } : {}) })).filter((r) => r.at);
     await remember(env, out.flatMap((r) => r.images), deps);
     return out;
   },
@@ -433,26 +435,60 @@ async function login(request, env, deps, net) {
   return json({ ok: true, user: { name: me.name, unit: me.unit, role } }, 200, { 'set-cookie': setCookie(tok, hours * 3600) });
 }
 
-// ---------- 3.9) Lost & Found: รวมแท็บรายปีกับ LF_New (รอบ 15.4) ----------
+// ---------- 3.9) Lost & Found: กติกานับรายการชุดเดียวสำหรับยอดรายวัน รายเดือน รายปี รายการในหน้าเว็บ และข้อมูลที่ผู้ช่วย AI ใช้ (รอบ 15.7) ----------
 // แท็บรายปีเป็นสูตรในชีท: LF_New ตามปีในเลขอ้างอิง + แบบฟอร์มเดิมตามปีของวันที่บันทึก · ไม่ผูกกับปีใด
-// จับคู่ด้วยเลขอ้างอิง: รายการที่แท็บมีแล้วไม่เติม (ไม่นับซ้ำ) · รายการใน LF_New ที่แท็บยังไม่มีเติมให้ (ยังไม่มีแท็บ แท็บว่าง หรือสูตรมาไม่ครบ → ยอดไม่หาย)
-//   years[] = { year, source: 'tab' | 'LF_New', rows, added: จำนวนที่เติมเพราะแท็บยังไม่มี, tab: 'empty' = เชื่อมแท็บแล้วแต่ยังว่าง } → หน้าเว็บและผู้ช่วย AI ใช้บอกขอบเขตของยอด
+//   1) เลขอ้างอิงที่ใช้ได้ (คำนำหน้า-ปปดดวว-รหัส และเป็นวันที่จริง) = หนึ่งรายการเสมอ ไม่ว่าจะซ้ำใน LF_New ซ้ำในแท็บรายปี หรืออยู่ทั้งสองแหล่ง · วันที่ของรายการ = วันที่ในเลขอ้างอิง (เวลาไทย ตรงกับสูตรของชีท)
+//   2) แถวที่ไม่มีเลข (ว่าง หรือ “—” ของแบบฟอร์มเดิม) = แถวละหนึ่งรายการ ไม่ยุบแม้ข้อความเหมือนกัน
+//   3) เลขที่รูปแบบใช้ไม่ได้: ใช้ยุบไม่ได้ จึงนับแยกแถว แต่จับคู่ข้ามแหล่งแบบหนึ่งต่อหนึ่งด้วยข้อความเดียวกัน (ไม่นับแถวเดียวกันสองแหล่ง) · วันที่ = เวลาบันทึก และรายงานจำนวนใน quality.badRef
+//   4) เลขเดียวกันแต่ค่าไม่ตรงกัน: LF_New มีน้ำหนักกว่าแท็บรายปี (แท็บเป็นสูตรที่คัดจาก LF_New) · ประเภทดูคำนำหน้าของเลข (LOS/FND/PKP) · สถานะใช้แถวที่ “วันที่อัปเดต” ล่าสุด
+//      ตัดสินไม่ได้ = นับครั้งเดียว ใช้ค่าของแถวล่างสุดไปก่อน (แถวที่ระบบต้นทางแก้สถานะ) และรายงานใน quality.conflicts ให้เจ้าของตรวจ · ไม่แก้ต้นทาง
+//   years[] = { year, source: 'tab' | 'LF_New', rows, added: จำนวนที่เติมเพราะแท็บยังไม่มี, tab: 'empty' = เชื่อมแท็บแล้วแต่ยังว่าง · 'year' = แท็บมีแต่รายการของปีอื่น } → หน้าเว็บและผู้ช่วย AI ใช้บอกขอบเขตของยอด
 //   ปีที่นับจาก LF_New ขาดเฉพาะรายการจากแบบฟอร์มเดิม ซึ่งมีอยู่ในแท็บรายปีเท่านั้น
 //   แท็บว่างแทนด้วย LF_New ได้เฉพาะปีที่ LF_New มีตั้งแต่ต้นปี · ปีอื่น (2569 มีแบบฟอร์มเดิมก่อนเริ่มใช้ LF_New) = ถือว่าอ่านไม่สำเร็จ ไม่ลดยอดเงียบ ๆ
+//   แถวในแท็บที่เป็นของปีอื่น (เช่น คัดลอกแท็บแล้วยังไม่เปลี่ยนปีในสูตร) ไม่นับ และรายงานใน quality.wrongYear
 //   แท็บที่ไม่มีคอลัมน์เลขอ้างอิงเทียบรายการไม่ได้ → ปีที่มีแถวในแท็บนั้นใช้แท็บอย่างเดียว
-const lfRows = (nw) => pick(nw, { at: 'Timestamp', ref: 'RefCode', type: 'ประเภท', status: 'สถานะ' }, ['ref', 'type']).map((r) => { const m = /^.{4}(\d{2})(\d{2})(\d{2})/.exec(r.ref || ''); return { ...r, d: m ? normDT('20' + m[1] + '-' + m[2] + '-' + m[3]).slice(0, 10) : '' }; });
+const LF_PRE = { LOS: 'สิ่งของสูญหาย', FND: 'พบสิ่งของ', PKP: 'รับของคืน' };
+export function lfRef(v) {
+  const key = str(v).normalize('NFKC').replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-').replace(/[\s\u200B-\u200D\uFEFF]/g, '').toUpperCase();
+  if (!/[A-Z0-9\u0E01-\u0E2E]/.test(key) || /^ไม่มี/.test(key)) return { key: '', ok: false, d: '', type: '' };
+  const m = /^([A-Z]{2,5})-(\d{2})(\d{2})(\d{2})-[A-Z0-9]{3,12}$/.exec(key), d = m ? '20' + m[2] + '-' + m[3] + '-' + m[4] : '', t = d ? new Date(d + 'T00:00:00Z') : null;
+  const ok = !!t && !Number.isNaN(+t) && t.toISOString().slice(0, 10) === d; return { key, ok, d: ok ? d : '', type: ok ? LF_PRE[m[1]] || '' : '' };
+}
+const lfStamp = (s) => { const d = normDT(s), m = /:(\d{2}):(\d{2})\s*$/.exec(str(s)); return d ? d + (m ? ':' + m[2] : '') : ''; };      // เวลาอัปเดตระดับวินาที (normDT ตัดวินาที)
+// แถวของเลขเดียวกันในแหล่งเดียว (เรียงตามชีท) → ค่าที่ใช้นับ + เรื่องที่ขัดกัน (by = หลักที่ใช้ตัดสิน · '' = ยังตัดสินไม่ได้)
+export function lfResolve(G, ref) {
+  const last = G[G.length - 1], uniq = (k) => [...new Set(G.map((r) => str(r[k])))], conf = [], up = G.map((r) => lfStamp(r.upd)), mx = up.reduce((a, b) => (b > a ? b : a), ''), top = G.filter((r, i) => up[i] === mx), newest = !!mx && new Set(top.map((r) => r.status)).size === 1, base = newest ? top[top.length - 1] : last;
+  let type = base.type, status = base.status;
+  if (uniq('type').length > 1) { const by = ref.type && uniq('type').includes(ref.type) ? 'prefix' : ''; if (by) type = ref.type; conf.push({ f: 'type', by }); }
+  if (uniq('status').length > 1) conf.push({ f: 'status', by: newest ? 'updated' : '' });
+  if (G.some((r) => r.at && ref.d && r.at.slice(0, 10) !== ref.d) && new Set(G.map((r) => (r.at || '').slice(0, 10))).size > 1) conf.push({ f: 'date', by: 'ref' });
+  return { base, type, status, conf };
+}
+// LF_New ทั้งแท็บ → รายการที่นับได้ (เลขที่ใช้ได้ = รายการเดียว) · idx = ลำดับแถวเดิมของแถวที่ใช้แสดง
+export function lfRecords(nw) {
+  const R = pick(nw, { at: 'Timestamp', ref: 'RefCode', type: 'ประเภท', status: 'สถานะ', upd: 'วันที่อัปเดต' }, ['ref', 'type']).map((r, idx) => ({ ...r, at: normDT(r.at), R: lfRef(r.ref), idx })), G = {}, out = [];
+  R.forEach((r) => { if (r.R.ok) { if (G[r.R.key]) { G[r.R.key].push(r); return; } G[r.R.key] = [r]; } out.push(r); });
+  return out.map((r) => { const g = r.R.ok ? G[r.R.key] : [r], x = lfResolve(g, r.R); return { key: r.R.key, ok: r.R.ok, d: r.R.ok ? r.R.d : r.at.slice(0, 10), at: g.reduce((a, y) => (y.at && (!a || y.at < a) ? y.at : a), ''), type: x.type, status: x.status, idx: x.base.idx, all: g.map((y) => y.idx), conf: x.conf }; });
+}
 export function lfMerge(tabs, nw) {      // tabs: [{ be: ปี พ.ศ. ของแท็บ, t: ตาราง }] · nw: ตาราง LF_New หรือ null
-  const N = nw ? lfRows(nw) : [], newFrom = N.reduce((a, r) => { const d = normDT(r.at).slice(0, 10); return d && (!a || d < a) ? d : a; }, ''), years = {}, rows = [], inTab = {}, noRef = {}, empty = {}; let noYear = 0;
-  const put = (y, source, r) => { const o = (years[y] = years[y] || { year: y, source, rows: 0, ...(empty[y] ? { tab: 'empty' } : {}) }); o.rows++; rows.push({ d: r.d, type: r.type, status: r.status }); return o; }, beY = (d) => String(+d.slice(0, 4) + 543);
+  const N = nw ? lfRecords(nw) : [], newFrom = N.reduce((a, r) => { const d = r.at.slice(0, 10); return d && (!a || d < a) ? d : a; }, ''), years = {}, rows = [], noRef = {}, empty = {}, byKey = {}, conflicts = []; let noYear = 0, wrongYear = 0, badRef = 0, dupRefs = 0, dupRows = 0, crossDiff = 0;
+  const put = (y, source, r) => { const o = (years[y] = years[y] || { year: y, source, rows: 0, ...(empty[y] ? { tab: empty[y] } : {}) }); o.rows++; rows.push({ d: r.d, type: r.type, status: r.status }); return o; }, beY = (d) => String(+d.slice(0, 4) + 543);
+  const dup = (key, n, conf, src) => { if (n > 1) { dupRefs++; dupRows += n - 1; } if (conf.length) conflicts.push({ ref: key, rows: n, src, items: conf }); };
+  const good = {}, raw = {}; N.forEach((r) => { if (r.ok) good[r.key] = r; else if (r.key) (raw[r.key] = raw[r.key] || []).push(r); if (r.ok) dup(r.key, r.all.length, r.conf, 'LF_New'); });
   tabs.forEach(({ be, t }) => {
-    if (!t.rows.length) { if (!newFrom || newFrom > (+be - 543) + '-01-01') throw new Err(502, 'source-empty'); empty[be] = true; return; }
-    const byRef = t.head.includes('เลขอ้างอิง');
-    pick(t, { date: 'วันที่บันทึก', type: 'ประเภท', status: 'สถานะ', be: 'ปี พ.ศ.', ref: 'เลขอ้างอิง' }, ['date', 'type', 'status']).forEach((r) => { r.d = normDT(r.date).slice(0, 10); if (!r.d) return;
-      const y = (/(\d{4})/.exec(r.be || '') || [])[1] || beY(r.d); if (!byRef) noRef[y] = true; else if (r.ref) inTab[r.ref] = (inTab[r.ref] || 0) + 1; put(y, 'tab', r); });
+    const byRef = t.head.includes('เลขอ้างอิง'), L = !t.rows.length ? [] : pick(t, { date: 'วันที่บันทึก', type: 'ประเภท', status: 'สถานะ', be: 'ปี พ.ศ.', ref: 'เลขอ้างอิง' }, ['date', 'type', 'status']).map((r) => ({ ...r, d: normDT(r.date).slice(0, 10), R: lfRef(r.ref) })).filter((r) => r.d), G = {};
+    const yOf = (r) => (r.R.ok ? beY(r.R.d) : (/(\d{4})/.exec(r.be || '') || [])[1] || beY(r.d)), own = L.filter((r) => yOf(r) === be); wrongYear += L.length - own.length;
+    if (!own.length) { if (!newFrom || newFrom > (+be - 543) + '-01-01') throw new Err(502, 'source-empty'); empty[be] = L.length ? 'year' : 'empty'; return; }      // ไม่มีรายการของปีนี้เลย (แท็บว่าง · สูตรคืนข้อความ “ไม่มีรายการในปีนี้” · สูตรยังเป็นปีอื่น)
+    own.forEach((r) => { const y = be; if (!byRef) noRef[y] = true;
+      if (r.R.ok) { if (G[r.R.key]) { G[r.R.key].push(r); return; } G[r.R.key] = [r]; r.y = y; } else if (r.R.key) { const q = raw[r.R.key]; if (q && q.length) q.shift().used = true; }
+      if (!r.R.ok) put(y, 'tab', r); });
+    Object.keys(G).forEach((key) => { if (byKey[key]) return; const g = G[key], n = good[key], x = lfResolve(g, g[0].R); byKey[key] = true;
+      if (n) { if (n.type !== x.type || n.status !== x.status || x.conf.length) crossDiff++; if (g.length > 1 && n.all.length < 2) dup(key, g.length, [], 'tab'); } else dup(key, g.length, x.conf, 'tab');      // มีใน LF_New แล้ว = ใช้ค่าของ LF_New
+      put(g[0].y, 'tab', { d: g[0].R.d, type: n ? n.type : x.type, status: n ? n.status : x.status }); });
   });
-  N.forEach((r) => { if (!r.d) { if (r.ref) noYear++; return; } if (inTab[r.ref] > 0) { inTab[r.ref]--; return; }
-    const y = beY(r.d); if (noRef[y]) return; const o = put(y, 'LF_New', r); if (o.source === 'tab') o.added = (o.added || 0) + 1; });
-  return { rows, years: Object.keys(years).sort().map((y) => years[y]), noYear, newFrom };
+  N.forEach((r) => { if (!r.d) { noYear++; return; } if (r.used || (r.ok && byKey[r.key])) return;
+    const y = beY(r.d); if (noRef[y]) return; if (!r.ok) badRef++; const o = put(y, 'LF_New', r); if (o.source === 'tab') o.added = (o.added || 0) + 1; });
+  return { rows, years: Object.keys(years).sort().map((y) => years[y]), noYear, newFrom, dupRefs, dupRows, crossDiff, wrongYear, badRef, conflicts };
 }
 
 // ---------- 4) สถิติสด (อ่านต้นทาง ณ เวลาที่เรียก ไม่เขียนกลับ) ----------
@@ -467,7 +503,7 @@ export const LKG_MAX = 7 * 86400e3;
 const lkgCfg = async (env, k, deps) => STATS_SCHEMA + '-' + cacheEpoch + '|' + (await srcKey(env, PART_SRC[k], deps)).mk;      // ผูกค่าตั้งของแหล่งนั้น (ไม่ขึ้นกับ scope ที่ขอ)
 async function lkgGet(env, k, cfg, now, deps) { try { const r = await env.DB.prepare('SELECT at, frag FROM stats_lkg WHERE k = ? AND cfg = ?').bind(k, cfg).first(); if (!r || typeof r.at !== 'number' || !(now - r.at >= 0 && now - r.at <= LKG_MAX)) return null; const f = JSON.parse(r.frag); return f && typeof f === 'object' && !Array.isArray(f) ? { at: r.at, frag: f } : null; } catch (e) { logErr('lkg-read-error', { part: k, stage: 'lkg-read' }, e, env, deps); return null; } }      // รอบ 14.1: รูปแบบผิด/หมดอายุ → ไม่มีผลสำรอง
 async function lkgPut(env, k, cfg, at, frag, deps) { try { await env.DB.prepare('INSERT INTO stats_lkg(k, cfg, at, frag) VALUES(?, ?, ?, ?) ON CONFLICT(k) DO UPDATE SET cfg = excluded.cfg, at = excluded.at, frag = excluded.frag WHERE excluded.at >= stats_lkg.at OR excluded.cfg <> stats_lkg.cfg').bind(k, cfg, at, JSON.stringify(frag)).run(); return true; } catch (e) { logErr('lkg-write-error', { part: k, stage: 'lkg-write' }, e, env, deps); return false; } }      // รอบ 14.1: เก็บไม่ได้ไม่กระทบคำตอบ แต่ต้องมีหลักฐานใน log
-const STATS_TTL = 120e3, STATS_SCHEMA = 's12', PART_SRC = { cctv: 'cctv', incidents: 'incidents', lostfound: 'lostfound', lostfoundYear: 'lfYear', gate: 'gate', studentMoto: 'studentMoto', ruenthai: 'ruenthai', anywheel: 'anywheel' };
+const STATS_TTL = 120e3, STATS_SCHEMA = 's13', PART_SRC = { cctv: 'cctv', incidents: 'incidents', lostfound: 'lostfound', lostfoundYear: 'lfYear', gate: 'gate', studentMoto: 'studentMoto', ruenthai: 'ruenthai', anywheel: 'anywheel' };
 let cacheEpoch = 0;
 const hashStr = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36); };
 async function liveStats(env, deps, scope) {
@@ -490,9 +526,9 @@ async function liveStats(env, deps, scope) {
     out.incidentsDaily = { rows: Object.values(daily).sort((a, b) => (a.date + a.type < b.date + b.type ? -1 : 1)), checkedAt: rd, lastEntry: last, lastRecordedAt: lastRec, complete: true, source: 'ฐานข้อมูลงานจราจร → รายงานเหตุการณ์ (อ่านผ่านบริการข้อมูล)' };
     return at;
   };
-  P.lostfound = async (out) => {
-    const t = await table(env, 'lostfound', deps), rd = bkk(t.at), rows = pick(t, { at: 'Timestamp', type: 'ประเภท' }, ['at', 'type']).map((r) => ({ d: normDT(r.at), type: r.type })).filter((r) => r.d), day = {}; let last = '';
-    rows.forEach((r) => { const d = r.d.slice(0, 10), o = (day[d] = day[d] || { date: d, lost: 0, found: 0, returnForms: 0 }); if (r.type === 'สิ่งของสูญหาย') o.lost++; else if (r.type === 'พบสิ่งของ') o.found++; else if (r.type === 'รับของคืน') o.returnForms++; if (r.d > last) last = r.d; });
+  P.lostfound = async (out) => {      // รอบ 15.7: นับจากรายการชุดเดียวกับยอดรายปี (lfRecords) — เลขอ้างอิงซ้ำนับครั้งเดียว · วันที่ = วันที่ในเลขอ้างอิง
+    const t = await table(env, 'lostfound', deps), rd = bkk(t.at); pick(t, { at: 'Timestamp' }, ['at']); const rows = lfRecords(t).filter((r) => r.d), day = {}; let last = '';
+    rows.forEach((r) => { const d = r.d, o = (day[d] = day[d] || { date: d, lost: 0, found: 0, returnForms: 0 }); if (r.type === 'สิ่งของสูญหาย') o.lost++; else if (r.type === 'พบสิ่งของ') o.found++; else if (r.type === 'รับของคืน') o.returnForms++; if (r.at > last) last = r.at; });
     const ds = Object.keys(day).sort(); out.lostfoundDaily = { from: ds[0] || '', rows: ds.map((d) => day[d]), checkedAt: rd, lastEntry: last.slice(0, 10), lastRecordedAt: last, complete: true, source: 'Sheet แจ้งของหาย → LF_New (อ่านผ่านบริการข้อมูล)' };
     return t.at;
   };
@@ -501,14 +537,14 @@ async function liveStats(env, deps, scope) {
     let fillErr = '', nw = null; const keys = Object.keys(LF_YEARS);
     const [tabs] = await Promise.all([Promise.all(keys.map((k) => table(env, k, deps).catch((e) => { if (e && e.empty) return { head: [], rows: [], at: deps.now() }; throw e; }))),
       table(env, 'lostfound', deps).then((t) => { nw = t; }, (e) => { fillErr = e instanceof Err ? e.code : 'internal'; })]);
-    try { if (nw) lfRows(nw); } catch (e) { nw = null; fillErr = e.code; }
-    const { rows, years, noYear, newFrom } = lfMerge(tabs.map((t, i) => ({ be: (/^lfYear(\d{4})$/.exec(keys[i]) || [])[1] || '2569', t })), nw), at = Math.min(...tabs.map((t) => t.at), ...(nw ? [nw.at] : []));
+    try { if (nw) lfRecords(nw); } catch (e) { nw = null; fillErr = e.code; }
+    const { rows, years, newFrom, ...Q } = lfMerge(tabs.map((t, i) => ({ be: (/^lfYear(\d{4})$/.exec(keys[i]) || [])[1] || '2569', t })), nw), at = Math.min(...tabs.map((t) => t.at), ...(nw ? [nw.at] : []));
     const rd = bkk(at), byType = {}, byStatus = {}, mon = {}, st = {}, day = {}; let last = '';      // รอบ 15.1: day = ยอดรายวันชุดเดียวกับยอดรายเดือน → หน้าหลักเทียบวันที่เดียวกันจากแหล่งเดียวกับตัวเลขหลัก
     rows.forEach((x) => { const r = { m: x.d.slice(0, 7), d: x.d, type: x.type || '(ไม่ระบุประเภท)', status: x.status }; byType[r.type] = (byType[r.type] || 0) + 1; const s = r.status || '(ว่าง)'; byStatus[s] = (byStatus[s] || 0) + 1; (mon[r.m] = mon[r.m] || {})[r.type] = (mon[r.m][r.type] || 0) + 1;
-      const dd = (day[r.d] = day[r.d] || { date: r.d, lost: 0, found: 0 }); if (r.type === 'สิ่งของสูญหาย') dd.lost++; else if (r.type === 'พบสิ่งของ') dd.found++;
+      const dd = (day[r.d] = day[r.d] || { date: r.d, lost: 0, found: 0, returnForms: 0 }); if (r.type === 'สิ่งของสูญหาย') dd.lost++; else if (r.type === 'พบสิ่งของ') dd.found++; else if (r.type === 'รับของคืน') dd.returnForms++;
       const o = (st[r.m] = st[r.m] || { month: r.m, returned: 0, searching: 0, unclaimed: 0, waiting: 0, blank: 0 }); o[mapSt[r.status] || 'blank']++; if (r.m > last) last = r.m; });
     const months = Object.keys(mon).sort();
-    out.lostfound = { total: rows.length, byType, byStatus, returned: byStatus['รับของคืนแล้ว'] || 0, monthly: months.map((m) => ({ month: m, byType: mon[m] })), daily: Object.keys(day).sort().map((d) => day[d]), years, quality: { noYear, fillErr, newFrom }, range: { from: months[0] || '', to: last }, updated: rd, readAt: rd };
+    out.lostfound = { total: rows.length, byType, byStatus, returned: byStatus['รับของคืนแล้ว'] || 0, monthly: months.map((m) => ({ month: m, byType: mon[m] })), daily: Object.keys(day).sort().map((d) => day[d]), years, quality: { ...Q, conflicts: Q.conflicts.slice(0, 50), conflictN: Q.conflicts.length, openN: Q.conflicts.filter((c) => c.items.some((i) => !i.by)).length, fillErr, newFrom }, range: { from: months[0] || '', to: last }, updated: rd, readAt: rd };
     out.lostfoundStatus = { monthly: months.map((m) => st[m]), total: rows.length };
     return at;
   };

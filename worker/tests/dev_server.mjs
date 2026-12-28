@@ -2,7 +2,7 @@
 // ของจำลอง: D1 = SQLite ในหน่วยความจำ · Google Sheets/Drive = ชุดข้อมูลสมมติด้านล่าง · Workers AI = คำตอบตายตัว · IP ผู้เรียก = 203.0.113.50 (ภายนอก)
 // ใช้: node worker/tests/dev_server.mjs [port]   (ต้องรัน sh tools/build_site.sh ก่อน)
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { DatabaseSync } from 'node:sqlite';
-import { handle, SCHEMA, _reset } from '../src/index.js';
+import { handle, SCHEMA, _reset, LF_YEARS } from '../src/index.js';
 import { awRowsBase, gvizBody } from './aw_fixture.mjs';
 let AW_ROWS = awRowsBase(), awDown = false;      // รอบ 14.3: Anywheel จำลอง (GViz) — /__test/aw/addnov|reset|down|up
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), SITE = path.join(ROOT, 'site');
@@ -75,6 +75,16 @@ const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=
 const env = { DB, ADMIN_CODES: '4567', SHEET_MAIN: 'M', SHEET_LF: 'L', SHEET_OPS: 'O', SHEET_EVENTS: 'E', SHEET_GPS: 'G', SHEET_VEH_STUDENT: 'V', SHEET_RUENTHAI: 'R', SHEET_CCTV: 'CC', SHEET_ANYWHEEL: 'AW', AI_MODEL: '@cf/mock/model',
   AI: { run: async () => ({ response: '[คำตอบจากบริการ AI จำลอง] เดือน พ.ย. 2569 มีเหตุการณ์รวม 6 เหตุการณ์ (ข้อมูลตามช่วงที่ระบุ)' }) },
   ASSETS: { fetch: async (req) => { let p = new URL(req.url).pathname; if (p === '/') p = '/index.html'; const f = path.join(SITE, p); return f.startsWith(SITE) && fs.existsSync(f) && fs.statSync(f).isFile() ? new Response(fs.readFileSync(f), { headers: { 'content-type': TYPES[p.split('.').pop()] || 'application/octet-stream' } }) : new Response('Not found', { status: 404 }); } } };
+// รอบ 15.7: Lost & Found ปี 2570 (gid สมมติ 990002570) · notab = ยังไม่เชื่อมแท็บ · tab = เชื่อมแล้วครบสองฟอร์ม มีเลขซ้ำและเลขที่สถานะขัดกัน · off = คืนชุดเดิม
+const LF_BASE = [SHEETS['2074352966'], SHEETS['1811117659']];
+function lf2570(a) {
+  const row = (at, ref, ty, st, up) => [at, ref, ty, 'ผู้แจ้งสมมติ', 'นักศึกษา', 'คณะสมมติ', '000', at.slice(0, 10), '', 'ของสมมติ ' + ref, 'จุดสมมติ', '', st || 'รอดำเนินการ', '', up || '', ''], t = (d, ref, ty, st) => [d, 'พ.ศ. ' + (+d.slice(0, 4) + 543), ty, ref, st == null ? 'รอดำเนินการ' : st], L = 'สิ่งของสูญหาย', F = 'พบสิ่งของ', H = SHEETS['1811117659'][0];
+  delete LF_YEARS.lfYear2570; delete SHEETS['990002570']; [SHEETS['2074352966'], SHEETS['1811117659']] = LF_BASE;
+  if (a !== 'off') { SHEETS['2074352966'] = [LFH, row('2026-12-30 10:00:00', 'LOS-261230-1001', L), row('2026-12-31 23:59:59', 'FND-261231-1002', F), row('2027-01-01 00:00:05', 'LOS-270101-1003', L), row('2027-01-01 00:00:05', 'LOS-270101-1003', L), row('2027-01-02 09:00:00', 'FND-270102-1004', F, 'เจ้าของยังไม่มารับคืน'), row('2027-01-02 09:00:00', 'FND-270102-1004', F, 'รับของคืนแล้ว')];
+    SHEETS['1811117659'] = [H, t('2026-12-30', 'LOS-261230-1001', L), t('2026-12-31', 'FND-261231-1002', F), t('2026-12-31', '—', L, '')]; }
+  if (a === 'tab') { LF_YEARS.lfYear2570 = '990002570'; SHEETS['990002570'] = [H, t('2027-01-01', 'LOS-270101-1003', L), t('2027-01-01', 'LOS-270101-1003', L), t('2027-01-02', 'FND-270102-1004', F), t('2027-01-02', 'FND-270102-1004', F), t('2027-01-02', '—', L, ''), t('2027-01-02', '—', L, '')]; }
+  _reset(); db.exec('DELETE FROM stats_lkg');
+}
 export function start(port, opt = {}) {
   const srv = http.createServer(async (rq, rs) => {
     const chunks = []; for await (const c of rq) chunks.push(c);
@@ -99,6 +109,7 @@ export function start(port, opt = {}) {
     if (rq.url.startsWith('/__test/gid/')) { const [, , , g, st] = rq.url.split('/'); control.downGid[g] = st === 'down'; rs.end('ok'); return; }
     if (rq.url.startsWith('/__test/clock/')) { control.clock += +rq.url.slice(14) * 1000 || 0; rs.end('ok'); return; }      // รอบ 13
     if (rq.url.startsWith('/__test/moto/')) { RT.studentMoto[3][2] = rq.url.endsWith('shift') ? 'วิทยาเขตพญาไท' : 'วิทยาเขตศาลายา'; rs.end('ok'); return; }   // รอบ 13: ยอดรวมเท่าเดิม แต่การแยกตามวิทยาเขตเปลี่ยน
+    if (rq.url.startsWith('/__test/lf2570/')) { lf2570(rq.url.slice(15)); rs.end('ok'); return; }      // รอบ 15.7
     if (rq.url.startsWith('/__test/source/')) { control.sourceDown = rq.url.endsWith('down'); rs.end('ok'); return; }
     const headers = new Headers(); for (const [k, v] of Object.entries(rq.headers)) if (typeof v === 'string') headers.set(k, v);
     headers.set('CF-Connecting-IP', opt.ip || '203.0.113.50');
