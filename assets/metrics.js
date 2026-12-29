@@ -148,11 +148,12 @@
   /* วันที่มีมากกว่าหนึ่งแถว → ประตูที่ค่าของเรื่องนี้ไม่ตรงกันระหว่างแถว · [] = ค่าเท่ากันทุกแถว ไม่กระทบ
    *   ผลรุ่นเดิมที่มีเพียงวันที่ หรือมีเพียงยอดรวมของแถวซึ่งไม่เท่ากัน = บอกไม่ได้ว่าต่างที่ประตูใด จึงถือว่ากระทบทุกประตู */
   function dupGates(x, kind, gates) {
+    if (x.hold) { var h = x.hold[kind] || []; return h.indexOf('?') >= 0 ? (gates.length ? gates.slice() : ['?']) : gates.filter(function (g) { return h.indexOf(g) >= 0; }); }      /* รอบ 15.8: ผลของผู้ใช้ทั่วไป บริการบอกเฉพาะประตูที่ใช้เทียบไม่ได้ (ไม่ส่งค่าของแต่ละแถว) */
     var R = x.rows || [], P = PART[kind], A = R[0], all = gates.length ? gates.slice() : ['?']; if (R.length < 2) return all;
     if (!gates.length || !R.every(function (r) { return P.every(function (p) { return r[p]; }); })) return R.some(function (r) { return P.some(function (p) { return r[SUM[p]] !== A[SUM[p]]; }); }) ? all : [];
     return gates.filter(function (g, i) { return R.some(function (r) { return P.some(function (p) { return r[p][i] !== A[p][i]; }); }); });
   }
-  function dupList(G) { var q = G.quality || {}; return q.duplicates || (q.duplicateDates || []).map(function (d) { return { date: d, rows: [] }; }); }
+  function dupList(G) { var q = G.quality || {}; return q.hold ? q.hold.map(function (x) { return { date: x.date, rows: [], hold: x }; }) : q.duplicates || (q.duplicateDates || []).map(function (d) { return { date: d, rows: [] }; }); }
   function chg(a, b) { return b > 0 ? (a - b) / b * 100 : a > 0 ? Infinity : 0; }
   var TOL = 5;      /* จุดร้อยละ: เปอร์เซ็นต์ที่แสดงคลาดได้ไม่เกินนี้เมื่อปรับสัดส่วนเสาร์–อาทิตย์ของสองช่วงให้เท่ากัน */
   function steady(x, y) { return x === y || (Math.abs(x - y) < Math.min(Math.abs(x), Math.abs(y)) && Math.abs(x - y) <= TOL); }      /* ต่างกันน้อยกว่าการเปลี่ยนแปลงเอง และไม่เกิน TOL · ปรับแล้วได้เท่าเดิม = ไม่มีผล */
@@ -266,6 +267,13 @@
       + (w && !out ? ' · ข้อจำกัด: ' + w : '') + (c.sub ? ' · ' + cmpSentence(subName(c.sub), c.sub.cmp, unit) : '');
   }
 
-  root.HUB_METRICS = { version: '15.4', TH: TH, mTh: mTh, dTh: dTh, rangeTh: rangeTh, countPeriod: countPeriod, lostPeriod: lostPeriod, cctvPeriod: cctvPeriod, gatePeriod: gatePeriod, inDays: inDays, cmpSentence: cmpSentence, fmt: fmt, dec: dec, avgTxt: avgTxt, whyShort: whyShort, dayList: dayList, monthEnd: monthEnd, shiftYM: shiftYM, addDays: addDays, dayDiff: dayDiff, shiftDay: shiftDay, isWeekend: isWeekend, base: base, baseFull: baseFull, wholeMonths: wholeMonths, pctOf: pctOf, cmpCount: cmpCount,
+  /* รอบ 15.8: หน้าใช้งานทั่วไป — เทียบได้ = ประโยคผลการเทียบ · เทียบไม่ได้ = ไม่มีข้อความ (เหตุผลอยู่ที่ ตั้งค่า › สุขภาพข้อมูล) */
+  /* ผลที่มีอ่านไว้ก่อนเมื่อวาน (ผลสำรองหรือไฟล์สรุป) และยังไม่ถึงปลายช่วงที่เลือก = ไม่ใช้เทียบกับช่วงก่อน */
+  function tooOld(readDay, to, today) { return !readDay || (readDay < addDays(today, -1) && readDay <= to); }
+  function hasCmp(c) { return !!c && c.state !== 'none'; }
+  /* วันที่มีแถวซ้ำซึ่งค่าไม่ตรงกัน → [{ date, cars: [ประตู], helmet: [ประตู] }] เท่าที่จำเป็นต่อการตัดสินว่าเทียบได้หรือไม่ */
+  function holdOf(G) { var gs = G.gates || []; return dupList(G).map(function (x) { return { date: x.date, cars: dupGates(x, 'cars', gs), helmet: dupGates(x, 'helmet', gs) }; }).filter(function (x) { return x.cars.length || x.helmet.length; }); }
+
+  root.HUB_METRICS = { version: '15.8', hasCmp: hasCmp, holdOf: holdOf, tooOld: tooOld, TH: TH, mTh: mTh, dTh: dTh, rangeTh: rangeTh, countPeriod: countPeriod, lostPeriod: lostPeriod, cctvPeriod: cctvPeriod, gatePeriod: gatePeriod, inDays: inDays, cmpSentence: cmpSentence, fmt: fmt, dec: dec, avgTxt: avgTxt, whyShort: whyShort, dayList: dayList, monthEnd: monthEnd, shiftYM: shiftYM, addDays: addDays, dayDiff: dayDiff, shiftDay: shiftDay, isWeekend: isWeekend, base: base, baseFull: baseFull, wholeMonths: wholeMonths, pctOf: pctOf, cmpCount: cmpCount,
     gateVal: gateVal, withVal: withVal, gateSum: gateSum, gateMonths: gateMonths, partDays: partDays, scopeOf: scopeOf, scopeTxt: scopeTxt, dupGates: dupGates, cmpAvg: cmpAvg, hasGates: hasGates, gateBy: gateBy, gateOnly: gateOnly, cmpGate: cmpGate, missDays: missDays, zeroTxt: zeroTxt, pending: pending, sides: sides, trendTxt: trendTxt, pctTxt: pctTxt, toneOf: toneOf, whyTxt: whyTxt, helmetOdd: helmetOdd, subName: subName };
 })(typeof globalThis === 'undefined' ? window : globalThis);

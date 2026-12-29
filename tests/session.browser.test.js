@@ -37,7 +37,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   await login(page, '0123'); await page.waitForSelector('#userBox'); await page.waitForSelector('.it, .dv-err');
   ok('รหัสถูก + กด Enter → เข้าได้ทันที และกลับมาหน้าที่เปิดค้างไว้ (#staff) พร้อมรายชื่อจากบริการ', /#staff/.test(page.url()) && await T(page, '.it').count() === 3 && await T(page, '#loginView').count() === 0, page.url());
   ok('cookie เป็น HttpOnly (JavaScript ในหน้าอ่านไม่ได้) และไม่มีการเก็บสถานะ Login ใน storage', await page.evaluate(() => !/hub_s/.test(document.cookie) && !Object.keys(localStorage).concat(Object.keys(sessionStorage)).some((k) => /auth|login|session|code/i.test(k))));
-  ok('[รอบ 12] ข้อความท้ายหน้าหลัง Login บอกตามจริง: ข้อมูลภายใน · บางหมวดเป็นไฟล์สรุป · ฟอร์มภายในบางรายการยังไม่เปิดบันทึก', /ข้อมูลภายในสำหรับเจ้าหน้าที่/.test(await txt(page, '.foot')) && /ยังไม่เปิดบันทึก/.test(await txt(page, '.foot')) && !/แสดงเฉพาะสถิติรวม/.test(await txt(page, '.foot')));
+  ok('[รอบ 12] ข้อความท้ายหน้าหลัง Login บอกตามจริง: ข้อมูลภายใน', /ข้อมูลภายในสำหรับเจ้าหน้าที่/.test(await txt(page, '.foot')) && !/แสดงเฉพาะสถิติรวม/.test(await txt(page, '.foot')));
   ok('แถบบนแสดงชื่อผู้ใช้ + ปุ่มออกจากระบบ', /ผู้ใช้สมมติ ก/.test(await txt(page, '#userBox')) && /ออกจากระบบ/.test(await txt(page, '#userBox')));
   ok('ไม่มีข้อความ “ต้องเข้าสู่ระบบภายในก่อน” ค้างในหน้าบุคลากร', !/ต้องเข้าสู่ระบบภายในก่อน/.test(await txt(page, '#view')));
 
@@ -61,7 +61,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   await page.click('.incb-list .it .it-b'); await page.waitForSelector('.dlg');
   ok('เปิดรายละเอียด: บุคคล (ไม่มีเบอร์โทร) + ภาพผ่านบริการภาพของระบบ', /รายละเอียดบุคคล|ผู้บาดเจ็บ\/ผู้ป่วย/.test(await txt(page, '.dlg')) && !/โทร|000/.test(await txt(page, '.dlg')) && /\/api\/img\?id=MOCKDRIVEFILEID/.test(await page.getAttribute('.dlg img', 'src')) && await page.evaluate(() => { const i = document.querySelector('.dlg img'); return i.complete && i.naturalWidth > 0; }));
   await page.click('.dlg .btn.sec');
-  ok('สถิติสดจากบริการ: ยอดเหตุการณ์ของหน้าเปลี่ยนเป็นชุดที่อ่านสด (10 เหตุ) และมีเวลาอ่านล่าสุด', /เหตุการณ์ทั้งหมด\s*10/.test(await txt(page, '.kpis')) && /ระบบอ่านข้อมูลเมื่อ \d{1,2} [ก-๙.]+ 25\d\d \d{2}:\d{2} น\./.test(await txt(page, '#stamp')) && /หมวดอื่นจากไฟล์สรุป/.test(await txt(page, '#stamp')), await txt(page, '.kpis') + ' | ' + await txt(page, '#stamp'));
+  ok('สถิติสดจากบริการ: ยอดเหตุการณ์ของหน้าเปลี่ยนเป็นชุดที่อ่านสด (10 เหตุ) · เวลาอ่านอยู่ใกล้ตัวเลขของหมวดนั้น · แถบบนไม่มีบรรทัดเวลารวม', /เหตุการณ์ทั้งหมด\s*10/.test(await txt(page, '.kpis')) && /^อ่านเมื่อ \d{1,2} [ก-๙.]+ 25\d\d \d{2}:\d{2} น\./.test(await txt(page, '#view .src-state')) && await T(page, '#stamp').count() === 0 && !/Anywheel|L&F|ไฟล์สรุป/.test(await txt(page, '.topbar')), await txt(page, '.kpis') + ' | ' + await txt(page, '.topbar'));
   await go(page, 'guard-central'); await page.waitForSelector('details.fold');
   const dt = await page.locator('details.fold').first();
   ok('“นิยามและที่มา” (หมวดควบคุมงาน รปภ.) เป็นแถบพับ ปิดเป็นค่าเริ่มต้น กดแล้วเปิด ใช้คีย์บอร์ดได้', await dt.getAttribute('open') === null && await (async () => { await dt.locator('summary').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(150); return (await dt.getAttribute('open')) !== null; })());
@@ -172,8 +172,8 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   { const im = await page.evaluate(() => { const i = document.querySelector('.tdi .gal-main img'), r = i.getBoundingClientRect(); return { fit: getComputedStyle(i).objectFit, src: i.getAttribute('src'), set: i.getAttribute('srcset'), w: r.width, cur: i.currentSrc }; });
     ok('ภาพหลักเหตุการณ์: ไม่ใช้รูปย่อ 400px ขยายเป็นภาพใหญ่ (ใช้ 800/1600 ตามจอ) · object-fit: contain ไม่ครอป', im.fit === 'contain' && /&w=800$/.test(im.src) && /&w=1600 1600w/.test(im.set) && !/&w=400$/.test(im.cur), JSON.stringify(im)); }
   await shot(page, '10a_dashboard_headings_today');
-  { await page.reload(); await lazy(page); const c = await page.evaluate(() => ({ k: [...document.querySelectorAll('.xk')].map((e) => { const q = [...document.querySelectorAll('#xkm-' + e.getAttribute('data-k') + ' .xm-f .xk-f .ph1')]; return (e.querySelector('.xs').innerText + ' ' + (q[2] || {}).textContent).replace(/\s+/g, ' '); }), s: document.getElementById('stamp').innerText.replace(/\s+/g, ' ') }));
-    ok('[รอบ 15] Dashboard หลัง Login: ทุกตัวเลขหลักบอกสถานะ + เวลาที่ระบบอ่าน แยกจากวันที่ล่าสุดของข้อมูล · หัวเว็บแยกเวลาไฟล์สรุปของหมวดอื่น', c.k.length === 5 && c.k.every((t) => /^อ่านสำเร็จ \d{2}:\d{2} น\. (ข้อมูล|รายการ|คำขอ)(ล่าสุด|ถึง) \d/.test(t)) && /หมวดอื่นจากไฟล์สรุป/.test(c.s), JSON.stringify(c)); }
+  { await page.reload(); await lazy(page); const c = await page.evaluate(() => ({ k: [...document.querySelectorAll('.xk')].map((e) => { const q = [...document.querySelectorAll('#xkm-' + e.getAttribute('data-k') + ' .xm-f .xk-f .ph1')]; return (e.querySelector('.xk-at').innerText + ' ' + (q[2] || {}).textContent).replace(/\s+/g, ' '); }), bar: document.querySelector('.topbar').innerText, box: !!document.querySelector('#sec-check, .xs') }));
+    ok('[รอบ 15.8] Dashboard หลัง Login: ทุกตัวเลขหลักบอกเวลาอ่านใกล้ตัวเลข แยกจากวันที่ล่าสุดของข้อมูล · ไม่มีกล่องตรวจสอบหรือป้ายสถานะเชิงเทคนิค · แถบบนไม่มีเวลารวม', c.k.length === 5 && c.k.every((t) => /^อ่านเมื่อ \d{2}:\d{2} น\. (ข้อมูล|รายการ|คำขอ)(ล่าสุด|ถึง) \d/.test(t)) && !c.box && !/ไฟล์สรุป|อ่าน/.test(c.bar), JSON.stringify(c)); }
   await page.request.get(BASE + '/__test/today/off');
   // GPS: ปุ่มระบบต้นทาง + ภาพส่วนตัวเมื่อยังไม่มีตัวกลาง
   await go(page, 'grad-2568-gps'); await page.waitForSelector('.dv[data-ds="gps"] .it');
@@ -281,9 +281,9 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   { // A + D: เวลาอ่านเปลี่ยนอย่างเดียว → อัปเดตป้ายเวลา ไม่วาดหน้าใหม่ · ยอดรวมเท่าเดิมแต่การแยกตามวิทยาเขตเปลี่ยน → วาดใหม่ (คงตำแหน่งเลื่อน)
     await page.request.get(BASE + '/__test/moto/reset'); await go(page, 'vehicle'); await page.waitForSelector('section[aria-label="นักศึกษา – รถจักรยานยนต์"]'); await page.waitForTimeout(500);
     const liveOnce = async () => { const n0 = log.api.filter((x) => /\/api\/stats/.test(x)).length; await page.evaluate(() => window.__hub.live()); for (let i = 0; i < 40 && log.api.filter((x) => /\/api\/stats/.test(x)).length < n0 + 2; i++) await page.waitForTimeout(100); await page.waitForTimeout(500); };
-    await liveOnce(); const s0 = await txt(page, '#stamp'), n0 = await page.evaluate(() => window.__hub.renders());
-    await page.request.get(BASE + '/__test/clock/180'); await liveOnce(); const s1 = await txt(page, '#stamp'), n1 = await page.evaluate(() => window.__hub.renders());
-    ok('[รอบ 13·A] อ่านต้นทางใหม่ (หลัง TTL) ข้อมูลไม่เปลี่ยน → ป้าย “ระบบอ่านข้อมูลเมื่อ” เปลี่ยน โดยไม่วาดหน้าใหม่', s1 !== s0 && /ระบบอ่านข้อมูลเมื่อ/.test(s1) && n1 === n0, s0 + ' | ' + s1 + ' | renders ' + n0 + '→' + n1);
+    await liveOnce(); const s0 = await txt(page, 'section[aria-label="นักศึกษา – รถจักรยานยนต์"] .sec-h .note'), n0 = await page.evaluate(() => window.__hub.renders());
+    await page.request.get(BASE + '/__test/clock/180'); await liveOnce(); const s1 = await txt(page, 'section[aria-label="นักศึกษา – รถจักรยานยนต์"] .sec-h .note'), n1 = await page.evaluate(() => window.__hub.renders());
+    ok('[รอบ 13·A] อ่านต้นทางใหม่ (หลัง TTL) ข้อมูลไม่เปลี่ยน → ป้าย “อ่านเมื่อ” เปลี่ยน โดยไม่วาดหน้าใหม่', s1 !== s0 && /อ่านเมื่อ/.test(s1) && n1 === n0, s0 + ' | ' + s1 + ' | renders ' + n0 + '→' + n1);
     const camp = () => page.evaluate(() => (document.querySelector('section[aria-label="นักศึกษา – รถจักรยานยนต์"]') || {}).innerText || '');
     const c0 = await camp(); await page.evaluate(() => window.scrollTo(0, 300)); const y0 = await page.evaluate(() => window.pageYOffset);
     await page.request.get(BASE + '/__test/moto/shift'); await page.request.get(BASE + '/__test/clock/180'); await liveOnce();
@@ -297,10 +297,10 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     ok('[รอบ 13·A2] หน้า vehicle: อ่านใหม่หลัง TTL ข้อมูลเท่าเดิม → ป้าย “ระบบอ่านเมื่อ” ของ นักศึกษา–จยย. = เวลาอ่านล่าสุดของแหล่งนั้น (ไม่วาดหน้าใหม่)', mn1.includes(fdt(rm)) && nR === n2, mn1 + ' | readAt ' + rm + ' | renders ' + nR);
     await go(page, 'dashboard'); await page.waitForSelector('.xk'); await liveOnce();
     const nowTxt = () => page.evaluate(() => [...document.querySelectorAll('.xk[data-k="acc"] .xk-rg, .xk[data-k="lost"] .xk-rg')].map((c) => c.innerText.replace(/\s+/g, ' ')).join(' | '));
-    const ri0 = await readAt('incidents'), d0 = await nowTxt(); const hasT = d0.includes('อ่านสำเร็จ ' + ri0.slice(11, 16));
+    const ri0 = await readAt('incidents'), d0 = await nowTxt(); const hasT = d0.includes('อ่านเมื่อ ' + ri0.slice(11, 16));
     await page.request.get(BASE + '/__test/clock/180'); const r0 = await page.evaluate(() => window.__hub.renders()); await liveOnce();
     const ri1 = await readAt('incidents'), d1 = await nowTxt(), r1 = await page.evaluate(() => window.__hub.renders());
-    ok('[รอบ 13·A2] Dashboard: เวลา “อ่านสำเร็จ …” ของการ์ดเหตุการณ์/L&F ตามเวลาอ่านใหม่ โดยไม่วาดทั้งหน้า', hasT && ri1 !== ri0 && d1.includes('อ่านสำเร็จ ' + ri1.slice(11, 16)) && !d1.includes('อ่านสำเร็จ ' + ri0.slice(11, 16)) && r1 === r0, (hasT ? '' : '[ก่อนหน้าไม่มีเวลาในการ์ด] ') + d1.slice(0, 160) + ' | ' + ri0 + '→' + ri1 + ' renders ' + r0 + '→' + r1);
+    ok('[รอบ 13·A2] Dashboard: เวลา “อ่านเมื่อ …” ของการ์ดเหตุการณ์/L&F ตามเวลาอ่านใหม่ โดยไม่วาดทั้งหน้า', hasT && ri1 !== ri0 && d1.includes('อ่านเมื่อ ' + ri1.slice(11, 16)) && !d1.includes('อ่านเมื่อ ' + ri0.slice(11, 16)) && r1 === r0, (hasT ? '' : '[ก่อนหน้าไม่มีเวลาในการ์ด] ') + d1.slice(0, 160) + ' | ' + ri0 + '→' + ri1 + ' renders ' + r0 + '→' + r1);
     // pending: เปิดแชทค้างขณะข้อมูลเปลี่ยน → ไม่ขัดจังหวะ · ปิดแชทแล้วนำข้อมูลใหม่มาแสดง (ไม่ต้อง reload)
     await page.request.get(BASE + '/__test/moto/reset'); await page.request.get(BASE + '/__test/clock/180'); await liveOnce();
     await go(page, 'vehicle'); await page.waitForSelector('section[aria-label="นักศึกษา – รถจักรยานยนต์"]'); await page.waitForTimeout(300);
@@ -325,13 +325,13 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     ok('[แพตช์ท้าย] รายงาน: อ่านใหม่หลัง TTL ยอดเท่าเดิม → “สถานะตรวจ” เปลี่ยนตามเวลาอ่าน โดยไม่วาดทั้งหน้า', r1.lostfoundYear !== r0.lostfoundYear && c1.includes(fdt(r1.lostfoundYear)) && n1 === n0, c1 + ' | renders ' + n0 + '→' + n1);
     // รายงานประจำวัน: เลือกวันที่ก่อนหน้า แล้วอ่านใหม่ → หัวรายงานบอกเวลาอ่านรายแหล่งใหม่ วันที่ที่เลือกคงเดิม
     await go(page, 'report-daily'); await page.waitForSelector('input[aria-label="เลือกวันที่"]'); await page.click('.ctrls button:has-text("ก่อนหน้า")'); await page.waitForTimeout(400);
-    const dsel = await page.inputValue('input[aria-label="เลือกวันที่"]'), sub = () => page.evaluate(() => (document.querySelector('#view .ph p') || {}).textContent || '');
+    const dsel = await page.inputValue('input[aria-label="เลือกวันที่"]'), sub = () => page.evaluate(() => [...document.querySelectorAll('#view .sec-h')].map((x) => x.innerText.replace(/\s+/g, ' ')).join(' | ') + ' | หัวหน้า: ' + document.querySelector('#view .ph p').textContent);
     await page.request.get(BASE + '/__test/clock/180'); const n2 = await rnd(); await liveOnce(); const r2 = await rd(), s2 = await sub(), n3 = await rnd(), dsel2 = await page.inputValue('input[aria-label="เลือกวันที่"]');
-    ok('[แพตช์ท้าย] รายงานประจำวัน: หัวรายงานระบุเวลาอ่านของแหล่งเหตุการณ์ / L&F / รถเข้า ตามรอบอ่านล่าสุด · ไม่วาดทั้งหน้า · วันที่ที่เลือกคงเดิม', /เหตุการณ์/.test(s2) && /L&F/.test(s2) && /รถเข้า/.test(s2) && s2.includes(r2.incidents.slice(11, 16)) && n3 === n2 && dsel2 === dsel, s2 + ' | renders ' + n2 + '→' + n3 + ' | ' + dsel + '→' + dsel2);
+    ok('[แพตช์ท้าย] รายงานประจำวัน: หัวข้อของเหตุการณ์ / รถเข้า / L&F บอกเวลาอ่านของเรื่องนั้นตามรอบล่าสุด (ไม่รวมที่หัวหน้า) · ไม่วาดทั้งหน้า · วันที่ที่เลือกคงเดิม', /เหตุการณ์และอุบัติเหตุ[^|]*อ่านเมื่อ/.test(s2) && /Lost & Found อ่านเมื่อ/.test(s2) && /รถเข้าและหมวกนิรภัย อ่านเมื่อ/.test(s2) && !/หัวหน้า: .*อ่าน/.test(s2) && s2.includes(r2.incidents.slice(11, 16)) && n3 === n2 && dsel2 === dsel, s2 + ' | renders ' + n2 + '→' + n3 + ' | ' + dsel + '→' + dsel2);
     // แหล่ง LF รายปี/สถานะ อ่านล้ม แต่แหล่งอื่นอ่านได้ → ป้ายสถานะไม่ดูเหมือนอ่านสำเร็จรอบนี้
     await go(page, 'report-monthly'); await page.waitForTimeout(500); const cBefore = await lfsCap();
     await page.request.get(BASE + '/__test/gid/1811117659/down'); await page.request.get(BASE + '/__test/clock/180'); await liveOnce(); const r3 = await rd(), c3 = await lfsCap();
-    ok('[แพตช์ท้าย] LF รายปีอ่านล้ม แหล่งอื่นอ่านได้ → “สถานะตรวจ” คงเวลาอ่านสำเร็จครั้งก่อน + บอกว่ารอบล่าสุดอ่านไม่สำเร็จ (ไม่ใช้เวลาของแหล่งอื่น)', !r3.lostfoundYear && !!r3.incidents && !c3.includes(fdt(r3.incidents)) && c3.includes(fdt(r2.lostfoundYear)) && /ไม่สำเร็จ/.test(c3), cBefore + ' → ' + c3);
+    ok('[แพตช์ท้าย] LF รายปีอ่านล้ม แหล่งอื่นอ่านได้ → “สถานะตรวจ” คงเวลาอ่านสำเร็จครั้งก่อน (ไม่ใช้เวลาของแหล่งอื่น ไม่แสดงสาเหตุเชิงเทคนิค)', !r3.lostfoundYear && !!r3.incidents && !c3.includes(fdt(r3.incidents)) && c3.includes(fdt(r2.lostfoundYear)) && !/ไม่สำเร็จ/.test(c3), cBefore + ' → ' + c3);
     await page.request.get(BASE + '/__test/gid/1811117659/up'); await page.request.get(BASE + '/__test/clock/180'); await liveOnce();
   }
   { // แพตช์ท้าย (local print media): แผนที่จุดเกิดเหตุที่ยังไม่ได้เลื่อนถึง (lazy) ต้องไม่พิมพ์เป็นกล่องว่าง “กำลังโหลดแผนที่…”
@@ -350,7 +350,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     await p2.goto(BASE + '/#dashboard'); await p2.waitForSelector('#loginView'); await login(p2, '0123'); await lazy(p2);
     const vcard = () => p2.evaluate(() => { const c = [...document.querySelectorAll('#view .trend, #view .card')].find((x) => /ยานพาหนะที่ลงทะเบียน/.test(x.textContent) && /นักศึกษา – รถจักรยานยนต์/.test(x.textContent)); return c ? c.innerText.replace(/\s+/g, ' ') : ''; });
     const w1 = await vcard(); await p2.waitForTimeout(4500); const w2 = await vcard();
-    ok('[แพตช์ 19 พ.ย.] Dashboard ระหว่างรอข้อมูลสดชุดส่วนตัว: แถวนักศึกษา–จยย. แสดง “กำลังอ่านข้อมูลจากต้นทาง” (ไม่ใช่ “ยังเชื่อมต่อไม่ได้”) · ได้ข้อมูลแล้วแสดงตัวเลขพร้อมเวลาอ่าน', /กำลังอ่านข้อมูลจากต้นทาง/.test(w1) && !/ยังเชื่อมต่อไม่ได้/.test(w1) && /นักศึกษา – รถจักรยานยนต์ \d/.test(w2) && /อ่านเมื่อ/.test(w2), w1.slice(-90) + ' || ' + w2.slice(0, 120));
+    ok('[แพตช์ 19 พ.ย.] Dashboard ระหว่างรอข้อมูลสดชุดส่วนตัว: แถวนักศึกษา–จยย. แสดง “กำลังโหลด…” (ไม่ใช่ “ยังเชื่อมต่อไม่ได้”) · ได้ข้อมูลแล้วแสดงตัวเลขพร้อมเวลาอ่าน', /กำลังโหลด/.test(w1) && !/ยังเชื่อมต่อไม่ได้/.test(w1) && /นักศึกษา – รถจักรยานยนต์ \d/.test(w2) && /อ่านเมื่อ/.test(w2), w1.slice(-90) + ' || ' + w2.slice(0, 120));
     await M.ctx.close();
     const M2 = await mk(); const p3 = M2.page;
     await p3.route('**/api/stats?scope=private', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, scope: 'private', checkedAt: '', sourceReadAt: {}, errors: { studentMoto: 'relay-timeout' } }) }));
@@ -370,12 +370,12 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     // (ข) เคยอ่านสำเร็จแล้ว → ต้นทางเหตุการณ์ล้ม → tab ใหม่ ยังเห็นยอดสำเร็จล่าสุด (10) + ป้าย “อ่านสำเร็จล่าสุด… รอบล่าสุดอ่านไม่สำเร็จ” ไม่กลับไป 68
     await page.request.get(BASE + '/__test/clock/200'); await page.request.get(BASE + '/__test/gid/' + G + '/down');
     const B = await fresh(); await B.page.waitForTimeout(3500); const kb = await kpiTot(B.page), nb = await B.page.evaluate(() => (document.querySelector('#view .src-state') || {}).textContent || '');
-    ok('[รอบ 14·P0] tab ใหม่ + ต้นทางเหตุการณ์ล้ม → KPI = ผลสำเร็จล่าสุด 10 (ไม่ใช่ไฟล์สรุป 68) และบอกว่าเป็นข้อมูลที่อ่านสำเร็จล่าสุด/รอบล่าสุดอ่านไม่สำเร็จ', /^เหตุการณ์ทั้งหมด 10\s*เหตุ/.test(kb) && /อ่านสำเร็จล่าสุด/.test(nb) && /ไม่สำเร็จ/.test(nb), kb + ' | ' + nb);
+    ok('[รอบ 14·P0] tab ใหม่ + ต้นทางเหตุการณ์ล้ม → KPI = ผลสำเร็จล่าสุด 10 (ไม่ใช่ไฟล์สรุป 68) พร้อมเวลาอ่านครั้งนั้น ไม่มีคำเตือนเชิงเทคนิค', /^เหตุการณ์ทั้งหมด 10\s*เหตุ/.test(kb) && /^อ่านเมื่อ .* · ข้อมูลถึง/.test(nb) && !/ไม่สำเร็จ|ไฟล์สรุป/.test(nb), kb + ' | ' + nb);
     await B.ctx.close();
     // (ค) ไม่มีผลสำเร็จที่ใช้ได้ + ต้นทางล้ม → แสดงไฟล์สรุปพร้อมบอกชัดว่ายังยืนยันยอดปัจจุบันไม่ได้ (ไม่เรียกว่าสด)
     await page.request.get(BASE + '/__test/lkg/clear'); await page.request.get(BASE + '/__test/clock/200');
     const C2 = await fresh(); await C2.page.waitForTimeout(3500); const kc = await kpiTot(C2.page), ncs = await C2.page.evaluate(() => (document.querySelector('#view .src-state') || {}).textContent || '');
-    ok('[รอบ 14·P0] ไม่มีผลสำเร็จ + ต้นทางล้ม → แสดงยอดไฟล์สรุป (68) พร้อมป้าย “ไฟล์สรุปถึง … ยังยืนยันยอดปัจจุบันไม่ได้”', /^เหตุการณ์ทั้งหมด 68\s*เหตุ/.test(kc) && /ไฟล์สรุป/.test(ncs) && /ยังยืนยันยอดปัจจุบันไม่ได้/.test(ncs), kc + ' | ' + ncs);
+    ok('[รอบ 14·P0] ไม่มีผลสำเร็จ + ต้นทางล้ม → แสดงยอดไฟล์สรุป (68) พร้อม “ข้อมูลถึง …” ไม่อ้างเวลาอ่าน', /^เหตุการณ์ทั้งหมด 68\s*เหตุ/.test(kc) && /^ข้อมูลถึง \d/.test(ncs) && !/อ่านเมื่อ|ไม่สำเร็จ/.test(ncs), kc + ' | ' + ncs);
     await C2.ctx.close(); await page.request.get(BASE + '/__test/gid/' + G + '/up');
     // (ง) ต้นทางมีแถวใหม่ (วันที่ใหม่กว่า) → ยอดรวม 11 และรายการรายละเอียดตามรุ่นเดียวกัน (ช่วงวันที่ค่าเริ่มต้นขยายตาม) โดยไม่ต้องรอ 5 นาที
     const D = await fresh(); await D.page.waitForTimeout(2500); await D.page.evaluate(() => { const b = document.querySelector('.incb'); if (b) b.scrollIntoView(); }); await D.page.waitForSelector('.incb-list', { timeout: 15000 }).catch(() => {});
@@ -386,52 +386,53 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     ok('[รอบ 14·P0] ต้นทางเพิ่ม 1 เหตุ (วันที่ใหม่กว่า) → KPI 11 และรายการรายละเอียด/ช่วงวันที่ค่าเริ่มต้นตามรุ่นเดียวกัน (ไม่ค้างรายการเก่าในหน่วยความจำ)', /^เหตุการณ์ทั้งหมด 11\s*เหตุ/.test(k1) && l1 === l0 + 1, k1 + ' | list ' + l0 + '→' + l1);
     await page.request.get(BASE + '/__test/inc/reset'); await page.request.get(BASE + '/__test/clock/200'); await D.ctx.close();
   }
-  { // ===== รอบ 14.1 (local-mock): ป้ายสถานะ/เวลาเมื่ออัปเดตบางส่วนไม่สำเร็จ · ฟื้นแล้วคำเตือนหาย =====
-    const M = await mk(); const pg = M.page; await pg.goto(BASE + '/#gate'); await pg.waitForSelector('#loginView'); await login(pg, '0123'); await pg.waitForSelector('#userBox'); await pg.waitForTimeout(2500);
+  { // ===== รอบ 14.1 → 15.8 (local-mock): อัปเดตบางส่วนไม่สำเร็จ — หน้าใช้งานคงผลที่อ่านได้ล่าสุดพร้อมเวลาจริง · สาเหตุและรหัสอยู่ที่ ตั้งค่า › สุขภาพข้อมูล (บัญชีที่มีสิทธิ์) =====
+    const M = await mk(), H = await mk(); const pg = M.page, hp = H.page;
+    await pg.goto(BASE + '/#gate'); await pg.waitForSelector('#loginView'); await login(pg, '0123'); await pg.waitForSelector('#userBox'); await hp.goto(BASE + '/#data-health'); await hp.waitForSelector('#loginView'); await login(hp, '8899'); await hp.waitForSelector('.hb-src'); await pg.waitForTimeout(2500);
     await pg.evaluate(() => { window.__mark = 1; window.scrollTo(0, 300); });
-    const st = () => pg.evaluate(() => ({ stamp: document.getElementById('stamp').innerText.replace(/\s+/g, ' '), ban: document.getElementById('banner').hidden ? '' : document.getElementById('banner').innerText.replace(/\s+/g, ' '), det: [...document.querySelectorAll('#banner details li')].map((x) => x.textContent), mark: window.__mark, y: Math.round(window.pageYOffset), anchor: Math.round((document.querySelector('#view .ph') || document.body).getBoundingClientRect().top), inc: ([...document.querySelectorAll('#view .now-card, #view .card')].find((c) => /เหตุการณ์และอุบัติเหตุ/.test(c.textContent)) || {}).textContent || '' }));
-    let adv = 0; const refresh = async () => { adv += 200; await page.request.get(BASE + '/__test/clock/200'); await pg.evaluate(() => window.__hub.live()); await pg.waitForTimeout(1800); };      // นาฬิกาจำลองคืนค่าเมื่อจบชุด (ไม่ดันเวลาบริการข้ามวันให้ชุดอื่น)
+    const st = () => pg.evaluate(() => ({ stamp: document.querySelector('#view .src-state').textContent, ban: document.getElementById('banner').hidden ? '' : document.getElementById('banner').innerText, view: document.getElementById('view').innerText, mark: window.__mark, y: Math.round(window.pageYOffset), anchor: Math.round((document.querySelector('#view .ph') || document.body).getBoundingClientRect().top) }));
+    const det = () => hp.evaluate(() => ({ li: [...document.querySelectorAll('.hb-src tbody tr')].filter((r) => r.querySelector('.xc-err')).map((r) => r.innerText.replace(/\s+/g, ' ')), box: document.getElementById('sec-check').innerText.replace(/\s+/g, ' '), retry: !!document.querySelector('[data-fk="cretry"]') }));
+    let adv = 0; const refresh = async () => { adv += 200; await page.request.get(BASE + '/__test/clock/200'); await Promise.all([pg, hp].map((x) => x.evaluate(() => window.__hub.live()))); await pg.waitForTimeout(1800); };      // นาฬิกาจำลองคืนค่าเมื่อจบชุด (ไม่ดันเวลาบริการข้ามวันให้ชุดอื่น)
     const s0 = await st();
-    await page.request.get(BASE + '/__test/scope500/rest/on'); await refresh(); const s1 = await st();
-    ok('[รอบ 14.1] คำขอ rest ล้ม (HTTP 500) → คำเตือนภาษาไทย “อัปเดตข้อมูลบางรายการไม่สำเร็จ ขณะนี้แสดงข้อมูลที่อ่านสำเร็จล่าสุด” · รายละเอียดเฉพาะ L&F/รถเข้า (ไม่ป้ายรายงานเหตุการณ์) + รหัสอ้างอิง · ไม่แสดงชื่อภายใน', /อัปเดตข้อมูลบางรายการไม่สำเร็จ ขณะนี้แสดงข้อมูลที่อ่านสำเร็จล่าสุด/.test(s1.ban) && s1.det.length === 3 && s1.det.every((t) => /^(Lost & Found|รถเข้า)/.test(t) && /รหัสอ้างอิง TESTREF500-rest/.test(t) && /ใช้ข้อมูลที่อ่านสำเร็จเมื่อ/.test(t)) && !/lostfound:|internal/.test(s1.ban), JSON.stringify({ ban: s1.ban.slice(0, 160), det: s1.det }));
-    ok('[รอบ 14.1] หัวเว็บอธิบายข้อมูลที่แสดงจริง: “ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ … · รอบล่าสุดอัปเดตไม่สำเร็จ” ไม่ย้อนไปวันที่ไฟล์สรุป', /ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ .* · รอบล่าสุดอัปเดตไม่สำเร็จ 3 รายการ/.test(s1.stamp) && !/ตรวจข้อมูลล่าสุด/.test(s1.stamp) && /ระบบอ่านข้อมูลเมื่อ/.test(s0.stamp), s0.stamp + ' → ' + s1.stamp);
-    await page.request.get(BASE + '/__test/scope500/inc/on'); await refresh(); const s2 = await st();
-    ok('[รอบ 14.1] inc+rest ล้มทั้งคู่ → หัวเว็บยังบอกเวลาที่อ่านสำเร็จล่าสุด (ไม่ใช่ไฟล์สรุป)', /ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ .* · รอบล่าสุดอัปเดตไม่สำเร็จ 4 รายการ/.test(s2.stamp) && !/ตรวจข้อมูลล่าสุด/.test(s2.stamp) && s2.det.length === 4, JSON.stringify({ stamp: s2.stamp, inc: s2.inc.slice(0, 200) }));
+    await page.request.get(BASE + '/__test/scope500/rest/on'); await refresh(); const s1 = await st(), d1 = await det();
+    ok('[รอบ 14.1] คำขอ rest ล้ม (HTTP 500) → สุขภาพข้อมูลบอกเฉพาะ L&F/รถเข้า/หมวก พร้อมสาเหตุและรหัสอ้างอิง (ไม่ป้ายรายงานเหตุการณ์) มีปุ่มลองอ่านใหม่', d1.li.length === 4 && d1.li.every((t) => /^(Lost & Found|รถเข้า|ผู้ไม่สวมหมวก)/.test(t) && /ผลสำรอง/.test(t) && /อ้างอิง TESTREF500-rest/.test(t)) && d1.retry && /ใช้ผลสำรอง/.test(d1.box), JSON.stringify(d1));
+    ok('[รอบ 15.8] ผู้ใช้ทั่วไป: ไม่มีแถบเตือนหรือสาเหตุเชิงเทคนิค · เวลาที่แสดงเป็นเวลาอ่านครั้งที่ได้ผลนั้น (ไม่ขยับตามรอบที่ล้ม ไม่ย้อนไปวันที่ไฟล์สรุป)', !s1.ban && s1.stamp === s0.stamp && /^อ่านเมื่อ/.test(s1.stamp) && !/ไม่สำเร็จ|รหัส|TESTREF|internal|HTTP/.test(s1.view), s0.stamp + ' → ' + s1.stamp + ' | ' + s1.ban);
+    await page.request.get(BASE + '/__test/scope500/inc/on'); await refresh(); const s2 = await st(), d2 = await det();
+    ok('[รอบ 14.1] inc+rest ล้มทั้งคู่ → หน้าใช้งานยังบอกเวลาที่อ่านได้ล่าสุด · สุขภาพข้อมูลครบทุกแหล่งที่ล้ม', s2.stamp === s0.stamp && d2.li.length === 5, JSON.stringify({ stamp: s2.stamp, li: d2.li }));
     // ปุ่มลองใหม่กันกดซ้ำ
-    let nReq = 0; const onReq = (q) => { if (/\/api\/stats\?scope=inc/.test(q.url())) nReq++; }; pg.on('request', onReq);
-    await pg.click('#banner .banner-retry'); await pg.click('#banner .banner-retry').catch(() => {}); await pg.waitForTimeout(1500); pg.off('request', onReq);
-    ok('[รอบ 14.1] ปุ่ม “ลองอัปเดตอีกครั้ง” กดซ้ำทันที → ส่งคำขอรอบเดียว', nReq === 1, 'คำขอ inc ' + nReq + ' ครั้ง');
-    await pg.waitForTimeout(1200); await pg.evaluate(() => window.scrollTo(0, 300));      // การคลิกปุ่มบนแถบเตือนเลื่อนหน้าไปด้านบน — ตั้งตำแหน่งใหม่ก่อนวัดการฟื้น
-    const sPre = await st();
-    await page.request.get(BASE + '/__test/scope500/inc/off'); await page.request.get(BASE + '/__test/scope500/rest/off'); await refresh(); const s3 = await st();
-    ok('[รอบ 14.1] ต้นทาง/บริการกลับมา → คำเตือนหายเอง หัวเว็บเป็น “ระบบอ่านข้อมูลเมื่อ” · ไม่โหลดหน้าใหม่ · เนื้อหาบนจอไม่กระโดด (สถานะหน้าเดิม)', !s3.ban && /ระบบอ่านข้อมูลเมื่อ/.test(s3.stamp) && s3.mark === 1 && Math.abs(s3.anchor - sPre.anchor) < 5, JSON.stringify({ ban: s3.ban, stamp: s3.stamp, mark: s3.mark, anchor: [sPre.anchor, s3.anchor], y: [sPre.y, s3.y] }));
-    // HTTP 200 แต่ส่วนเดียวล้ม (เนื้อหาต้นทางขาด) → เตือนเฉพาะแหล่งนั้น · ส่วนอื่นยังสด
-    await page.request.get(BASE + '/__test/bodyfail/480256005/on'); await refresh(); const s4 = await st(); await page.request.get(BASE + '/__test/bodyfail/480256005/off');
-    ok('[รอบ 14.1] HTTP 200 แต่ส่วนรายงานเหตุการณ์อ่านเนื้อหาไม่ครบ → เตือนเฉพาะรายงานเหตุการณ์ (สาเหตุ “ต้นทางตอบช้าเกินกำหนด” ไม่ใช่ internal)', s4.det.length === 1 && /^รายงานเหตุการณ์/.test(s4.det[0]) && /ต้นทางตอบช้าเกินกำหนด/.test(s4.det[0]), JSON.stringify(s4.det));
-    await refresh(); const s5 = await st();
-    ok('[รอบ 14.1] รอบถัดไปอ่านสำเร็จ → error ของแหล่งนั้นไม่ค้าง', !s5.ban && /ระบบอ่านข้อมูลเมื่อ/.test(s5.stamp), s5.ban);
-    await shot(pg, '14_1_banner_MOCK'); await M.ctx.close(); await page.request.get(BASE + '/__test/clock/-' + adv);
+    let nReq = 0; const onReq = (q) => { if (/\/api\/stats\?scope=inc/.test(q.url())) nReq++; }; hp.on('request', onReq);
+    await hp.click('[data-fk="cretry"]'); await hp.click('[data-fk="cretry"]', { timeout: 1500 }).catch(() => {}); await hp.waitForTimeout(1500); hp.off('request', onReq);
+    ok('[รอบ 14.1] ปุ่ม “ลองอ่านใหม่” กดซ้ำทันที → ส่งคำขอรอบเดียว', nReq === 1, 'คำขอ inc ' + nReq + ' ครั้ง');
+    await pg.waitForTimeout(1200); const sPre = await st();
+    await page.request.get(BASE + '/__test/scope500/inc/off'); await page.request.get(BASE + '/__test/scope500/rest/off'); await refresh(); const s3 = await st(), d3 = await det();
+    ok('[รอบ 14.1] ต้นทาง/บริการกลับมา → รายการสาเหตุหายเอง เวลาอ่านเป็นรอบใหม่ · ไม่โหลดหน้าใหม่ · เนื้อหาบนจอไม่กระโดด', !d3.li.length && s3.stamp !== s0.stamp && s3.mark === 1 && Math.abs(s3.anchor - sPre.anchor) < 5, JSON.stringify({ li: d3.li, stamp: s3.stamp, mark: s3.mark, anchor: [sPre.anchor, s3.anchor] }));
+    // HTTP 200 แต่ส่วนเดียวล้ม (เนื้อหาต้นทางขาด) → บอกเฉพาะแหล่งนั้น · ส่วนอื่นยังสด
+    await page.request.get(BASE + '/__test/bodyfail/480256005/on'); await refresh(); const d4 = await det(), api4 = await (await pg.request.get(BASE + '/api/stats?scope=inc')).json(); await page.request.get(BASE + '/__test/bodyfail/480256005/off');
+    ok('[รอบ 14.1] HTTP 200 แต่ส่วนรายงานเหตุการณ์อ่านเนื้อหาไม่ครบ → สุขภาพข้อมูลบอกเฉพาะเหตุการณ์ (สาเหตุ “ต้นทางตอบช้าเกินกำหนด” ไม่ใช่ internal)', d4.li.length === 1 && /^เหตุการณ์/.test(d4.li[0]) && /ต้นทางตอบช้าเกินกำหนด/.test(d4.li[0]), JSON.stringify(d4.li));
+    ok('[รอบ 15.8] คำตอบเดียวกันที่ผู้ใช้ทั่วไปได้รับไม่มีรหัสสาเหตุ/diag (ตัดที่บริการ)', JSON.stringify(api4.errors) === '{"incidents":"unavailable"}' && !api4.diag && Object.values(api4.stale || {}).every((x) => Object.keys(x).join() === 'at'), JSON.stringify({ e: api4.errors, d: api4.diag, st: api4.stale }));
+    await refresh(); const d5 = await det(); ok('[รอบ 14.1] รอบถัดไปอ่านสำเร็จ → สาเหตุของแหล่งนั้นไม่ค้าง', !d5.li.length, JSON.stringify(d5.li));
+    await shot(hp, '14_1_health_MOCK', true); await M.ctx.close(); await H.ctx.close(); await page.request.get(BASE + '/__test/clock/-' + adv);
   }
   { // ===== รอบ 14.2 (local-mock): รหัสอ้างอิงไม่หาย · ข้อความไม่ฟันธงสาเหตุ · คัดลอกรายงาน · เน็ตหลุด/กลับมา · ซ่อน→แสดงแท็บ =====
-    const M = await mk(); const pg = M.page; await pg.goto(BASE + '/#gate'); await pg.waitForSelector('#loginView'); await login(pg, '0123'); await pg.waitForSelector('#userBox'); await pg.waitForTimeout(2500);
-    const det = () => pg.evaluate(() => ({ ban: document.getElementById('banner').hidden ? '' : document.getElementById('banner').innerText.replace(/\s+/g, ' '), li: [...document.querySelectorAll('#banner details li')].map((x) => x.textContent), open: !!(document.querySelector('#banner details') || {}).open }));
+    const M = await mk(); const pg = M.page; await pg.goto(BASE + '/#data-health'); await pg.waitForSelector('#loginView'); await login(pg, '8899'); await pg.waitForSelector('.hb-src'); await pg.waitForTimeout(2500);
+    const det = () => pg.evaluate(() => ({ li: [...document.querySelectorAll('.hb-src tbody tr')].filter((r) => r.querySelector('.xc-err')).map((r) => r.innerText.replace(/\s+/g, ' ')) }));
     let adv = 0; const refresh = async () => { adv += 200; await page.request.get(BASE + '/__test/clock/200'); await pg.evaluate(() => window.__hub.live()); await pg.waitForTimeout(1800); };      // นาฬิกาจำลองคืนค่าเมื่อจบชุด (ไม่ดันเวลาบริการข้ามวันให้ชุดอื่น)
     await page.request.get(BASE + '/__test/scope500/rest/html'); await refresh(); const d1 = await det();
-    ok('[รอบ 14.2] HTTP 502 ที่ body ไม่ใช่ JSON แต่มี cf-ray → รายละเอียดยังมีรหัสอ้างอิง (ตัดรหัสศูนย์ท้าย) และบอกว่า “บริการตอบผิดพลาด (HTTP 502)” · รายละเอียดเริ่มแบบยุบ', d1.li.length === 3 && d1.li.every((t) => /รหัสอ้างอิง testray502rest(?!-)/.test(t) && /HTTP 502/.test(t)) && !d1.open, JSON.stringify(d1));
+    ok('[รอบ 14.2] HTTP 502 ที่ body ไม่ใช่ JSON แต่มี cf-ray → รายละเอียดยังมีรหัสอ้างอิง (ตัดรหัสศูนย์ท้าย) และบอกว่า “บริการตอบผิดพลาด (HTTP 502)”', d1.li.length === 4 && d1.li.every((t) => /อ้างอิง testray502rest(?!-)/.test(t) && /HTTP 502/.test(t)), JSON.stringify(d1));
     await page.request.get(BASE + '/__test/scope500/rest/off'); await page.request.get(BASE + '/__test/scope500/inc/on'); await refresh(); const d2 = await det();
-    ok('[รอบ 14.2] internal → “ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง” (ไม่อ้างว่าไม่ใช่ปัญหาจากต้นทาง)', d2.li.length === 1 && /ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง/.test(d2.li[0]) && !/ไม่ใช่ปัญหาจากไฟล์ต้นทาง/.test(d2.ban), d2.li[0]);
+    ok('[รอบ 14.2] internal → “ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง” (ไม่อ้างว่าไม่ใช่ปัญหาจากต้นทาง)', d2.li.length === 1 && /ระบบประมวลผลคำขอนี้ไม่สำเร็จ กรุณาลองใหม่หรือแจ้งรหัสอ้างอิง/.test(d2.li[0]) && !/ไม่ใช่ปัญหาจากไฟล์ต้นทาง/.test(d2.li[0]), d2.li[0]);
     await page.request.get(BASE + '/__test/scope500/inc/off'); await page.request.get(BASE + '/__test/bodyfail/480256005/on'); await refresh(); await page.request.get(BASE + '/__test/bodyfail/480256005/off'); const d3 = await det();
-    const ref3 = ((d3.li[0] || '').match(/รหัสอ้างอิง (\w+)/) || [])[1] || '', rows3 = ref3 ? await (await page.request.get(BASE + '/__test/diag/' + ref3)).json() : [];
-    ok('[รอบ 14.2] HTTP 200 แต่ส่วนเหตุการณ์ล้ม → รหัสอ้างอิงในแถบเตือนตรงกับรายการใน diag_log (stats-part-error · incidents · source)', d3.li.length === 1 && ref3 && rows3.some((r) => r.ev === 'stats-part-error' && r.part === 'incidents' && r.stage === 'source' && r.code === 'source-timeout'), JSON.stringify({ ref3, rows3 }));
+    const ref3 = ((d3.li[0] || '').match(/· อ้างอิง (\w+)/) || [])[1] || '', rows3 = ref3 ? await (await page.request.get(BASE + '/__test/diag/' + ref3)).json() : [];
+    ok('[รอบ 14.2] HTTP 200 แต่ส่วนเหตุการณ์ล้ม → รหัสอ้างอิงในสุขภาพข้อมูลตรงกับรายการใน diag_log (stats-part-error · incidents · source)', d3.li.length === 1 && ref3 && rows3.some((r) => r.ev === 'stats-part-error' && r.part === 'incidents' && r.stage === 'source' && r.code === 'source-timeout'), JSON.stringify({ ref3, rows3 }));
     // คัดลอกรายงาน: ทางสำรองเมื่อ clipboard ใช้ไม่ได้ → ข้อความถูกเลือกไว้ · เนื้อหาไม่มีชื่อผู้ใช้/ตัวเลขสถิติ
-    await pg.evaluate(() => { document.querySelector('#banner details').open = true; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } }); });
-    await pg.click('#banner .banner-rep button'); await pg.waitForTimeout(300);
-    const rep = await pg.evaluate(() => { const ta = document.querySelector('#banner .banner-rep textarea'); return { ta: ta ? ta.value : '', sel: ta ? ta.selectionEnd - ta.selectionStart : 0, msg: (document.querySelector('#banner .banner-rep-msg') || {}).textContent || '' }; });
-    ok('[รอบ 14.2] “คัดลอกรายงานปัญหา” (clipboard ใช้ไม่ได้) → แสดงข้อความให้เลือกเอง · มีเวลาพร้อมเขตเวลา/หน้า/รุ่นหน้าเว็บ+บริการ/แหล่ง/HTTP/code/stage/ref/สถานะที่แสดง · ไม่มีชื่อผู้ใช้', /เวลาไทย UTC\+7/.test(rep.ta) && /หน้า: #gate/.test(rep.ta) && rep.ta.includes('รุ่นบริการ: ' + /WORKER_REV = '([^']+)'/.exec(require('fs').readFileSync(require('path').join(__dirname, '../worker/src/index.js'), 'utf8'))[1]) && /- รายงานเหตุการณ์: แสดง .* · HTTP 200 · code source-timeout · stage source · ref dev\w+/.test(rep.ta) && rep.sel === rep.ta.length && rep.sel > 0 && !/ผู้ใช้สมมติ|0123/.test(rep.ta) && /เลือกไว้แล้ว/.test(rep.msg), rep.ta);
+    await pg.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } }); });
+    await pg.click('.hb .banner-rep button'); await pg.waitForTimeout(300);
+    const rep = await pg.evaluate(() => { const ta = document.querySelector('.hb .banner-rep textarea'); return { ta: ta ? ta.value : '', sel: ta ? ta.selectionEnd - ta.selectionStart : 0, msg: (document.querySelector('.hb .banner-rep-msg') || {}).textContent || '' }; });
+    ok('[รอบ 14.2] “คัดลอกรายงานปัญหา” (clipboard ใช้ไม่ได้) → แสดงข้อความให้เลือกเอง · มีเวลาพร้อมเขตเวลา/หน้า/รุ่นหน้าเว็บ+บริการ/แหล่ง/HTTP/code/stage/ref/สถานะที่แสดง · ไม่มีชื่อผู้ใช้', /เวลาไทย UTC\+7/.test(rep.ta) && /หน้า: #data-health/.test(rep.ta) && rep.ta.includes('รุ่นบริการ: ' + /WORKER_REV = '([^']+)'/.exec(require('fs').readFileSync(require('path').join(__dirname, '../worker/src/index.js'), 'utf8'))[1]) && /- รายงานเหตุการณ์: แสดง .* · HTTP 200 · code source-timeout · stage source · ref dev\w+/.test(rep.ta) && rep.sel === rep.ta.length && rep.sel > 0 && !/ผู้ใช้สมมติ|8899/.test(rep.ta) && /เลือกไว้แล้ว/.test(rep.msg), rep.ta);
     // เน็ตหลุด → “เชื่อมต่อบริการไม่สำเร็จ” + ไม่มีรหัสอ้างอิง (ไม่สร้างรหัสเอง) · กลับมา → คำเตือนหาย
     await M.ctx.setOffline(true); await pg.evaluate(() => { window.__hub.live(); }); await pg.waitForTimeout(1200); const d4 = await det();
     await M.ctx.setOffline(false); await refresh(); const d5 = await det();
-    ok('[รอบ 14.2] เน็ตหลุด → “เชื่อมต่อบริการไม่สำเร็จ” + “ไม่มีรหัสอ้างอิงจากเซิร์ฟเวอร์” (ไม่อ้างว่าเครื่องพัก/Sheet ล่ม) · เน็ตกลับมา → คำเตือนหายเอง', d4.li.length >= 1 && d4.li.every((t) => /เชื่อมต่อบริการไม่สำเร็จ/.test(t) && /ไม่มีรหัสอ้างอิงจากเซิร์ฟเวอร์/.test(t) && !/พักหน้าจอ|Sheet/.test(t)) && !d5.ban, JSON.stringify({ d4: d4.li.slice(0, 1), d5: d5.ban }));
+    ok('[รอบ 14.2] เน็ตหลุด → “เชื่อมต่อบริการไม่สำเร็จ” ไม่สร้างรหัสอ้างอิงเอง (ไม่อ้างว่าเครื่องพัก/Sheet ล่ม) · เน็ตกลับมา → รายการหายเอง', d4.li.length >= 1 && d4.li.every((t) => /เชื่อมต่อบริการไม่สำเร็จ/.test(t) && !/อ้างอิง|พักหน้าจอ/.test(t)) && !d5.li.length, JSON.stringify({ d4: d4.li.slice(0, 1), d5: d5.li }));
     // ซ่อนแท็บ → ไม่ยิงคำขอ (เลื่อนไว้) · แสดงแท็บอีกครั้ง → อัปเดตทันที
     let nS = 0; const onR = (q) => { if (/\/api\/stats\?/.test(q.url())) nS++; }; pg.on('request', onR);
     await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); window.__hub.live(); }); await pg.waitForTimeout(800); const nHidden = nS;
@@ -457,15 +458,16 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   { const t = await txt(page, '.dv[data-ds="ruenthai"]'); ok('[MOCK ตัวกลาง] เรือนไทย: 3 ชุด · รถ 4 คัน · กลุ่ม/ประเภทรถ/LPR (รวมไม่ระบุ) · ไม่มีชื่อ/ทะเบียน', /แบบสำรวจตามตัวกรอง\s*3/.test(t) && /จำนวนรถ \(Car_Count\)\s*4/.test(t) && /รถกระบะ/.test(t) && /\(ไม่ระบุ\)/.test(t) && !/ชื่อผู้ตอบสมมติ|ทบ1/.test(t), t.slice(0, 300)); }
   await page.selectOption('.dv[data-ds="ruenthai"] select[aria-label="สถานะ LPR"]', 'อัปเดตแล้ว'); await page.waitForTimeout(150); ok('เรือนไทย: กรองสถานะ LPR → 1 ชุด', /^1 ชุด/.test(await txt(page, '.dv[data-ds="ruenthai"] .lu-count')));
   await shot(page, '10c_ruenthai_live', true);
-  await go(page, 'settings'); await page.waitForSelector('section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"] table');
-  { const t = await txt(page, 'section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"]'); ok('ตั้งค่า: สถานะอ่านข้อมูลสดทีละแหล่ง (อ่านสำเร็จ + เวลา · ช่องทาง) แยกจากไฟล์สรุป', /รายงานเหตุการณ์\s*อ่านสำเร็จ/.test(t) && /ทะเบียนนักศึกษา–รถจักรยานยนต์[^\n]*\s*อ่านสำเร็จ/.test(t) && /ตัวกลางของเจ้าของไฟล์/.test(t) && /ไฟล์สรุป \(snapshot\) สร้างเมื่อ/.test(await txt(page, 'section[aria-label="สถานะข้อมูลและเวลาอัปเดต"]')), t.slice(0, 400)); }
-  { const t0 = await txt(page, 'section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"]'); ok('[รอบ 12] ตั้งค่า: เปิดหน้าปกติไม่ตรวจลึก — บอกว่ายังไม่ได้ตรวจภาพในรอบนี้ และมีปุ่ม “ตรวจตัวกลางแบบลึก”', /ตอบได้ \(จากการอ่านตารางล่าสุด\)/.test(t0) && /ยังไม่ได้ตรวจในรอบนี้/.test(t0) && /ตรวจตัวกลางแบบลึก/.test(t0), t0.slice(-300));
-    await page.click('section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"] button:has-text("ตรวจตัวกลางแบบลึก")'); await page.waitForFunction(() => /รุ่น r13/.test(document.querySelector('section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"]').innerText), null, { timeout: 15000 }); }
-  { const t = await txt(page, 'section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"]'); ok('ตั้งค่า: ตัวกลางแยกขั้นตรวจ (ตั้งค่าแล้ว · ตอบได้รุ่น r13 · อ่านแต่ละตาราง · อ่านภาพที่อนุญาต)', /ตั้งค่าในระบบ\s*ตั้งค่าแล้ว/.test(t) && /ตอบได้ · รุ่น r13/.test(t) && /อ่านตาราง[^\n]*เรือนไทย[^\n]*\s*อ่านได้ · \d+ แถว/.test(t) && /อ่านภาพ GPS ที่อนุญาต[^\n]*\s*(อ่านได้|ไม่มีภาพตัวอย่างให้ตรวจ)/.test(t), t.slice(t.indexOf('HubRelay'), t.indexOf('HubRelay') + 400)); await shot(page, '11_settings_relay_check_MOCK', true); }
-  await page.request.get(BASE + '/__test/relay/off'); await page.reload(); await page.waitForSelector('section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"] table');
-  ok('ตั้งค่า: ยังไม่ได้เปิดตัวกลาง → ไฟล์ส่วนตัวขึ้น “อ่านไม่สำเร็จ” พร้อมสาเหตุเฉพาะ (ชุดอื่นยังอ่านสำเร็จ)', /อ่านไม่สำเร็จ\s*ลิงก์แชร์ของ Sheet|ตัวกลางของเจ้าของไฟล์\s*ไฟล์ต้นทางเป็นส่วนตัว — ยังไม่ได้เปิดตัวกลาง/.test(await txt(page, 'section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"]')) && /รายงานเหตุการณ์\s*อ่านสำเร็จ/.test(await txt(page, 'section[aria-label="สถานะการอ่านข้อมูลจากต้นทาง"]')));
-  await go(page, 'vehicle'); await page.waitForTimeout(400);
-  ok('ยังไม่ได้เปิดตัวกลาง: การ์ดนักศึกษา–จยย. บอกสาเหตุ (ไม่ใช่ “ยังเชื่อมต่อไม่ได้” กว้าง ๆ)', /ไฟล์ต้นทางเป็นส่วนตัว — ยังไม่ได้เปิดตัวกลาง/.test(await txt(page, '#view')), (await txt(page, '#view')).slice(0, 300));
+  await go(page, 'settings'); await page.waitForTimeout(300); ok('[รอบ 15.8] ตั้งค่าของผู้ใช้ทั่วไป: มีเฉพาะการแสดงผล ไม่มีสถานะแหล่งข้อมูลหรือลิงก์สุขภาพข้อมูล', !/อ่านสำเร็จ|อ่านไม่สำเร็จ|HubRelay|สุขภาพข้อมูล|ไฟล์สรุป/.test(await txt(page, '#view')) && await T(page, 'a[href="#data-health"]').count() === 0, (await txt(page, '#view')).slice(0, 1500));
+  { const H = await mk(), hp = H.page, SEC = 'section[aria-label="ตรวจการอ่านจากต้นทาง"]'; await hp.goto(BASE + '/#data-health'); await hp.waitForSelector('#loginView'); await login(hp, '8899'); await hp.waitForSelector(SEC + ' table');
+    const t0 = await txt(hp, SEC); ok('สุขภาพข้อมูล: ตรวจอ่านทีละแหล่ง (อ่านสำเร็จ + เวลา · ช่องทาง)', /รายงานเหตุการณ์\s*อ่านสำเร็จ/.test(t0) && /ทะเบียนนักศึกษา–รถจักรยานยนต์[^\n]*\s*อ่านสำเร็จ/.test(t0) && /ตัวกลางของเจ้าของไฟล์/.test(t0), t0.slice(0, 400));
+    ok('[รอบ 12] เปิดหน้าปกติไม่ตรวจลึก — บอกว่ายังไม่ได้ตรวจภาพในรอบนี้ และมีปุ่ม “ตรวจตัวกลางแบบลึก”', /ตอบได้ \(จากการอ่านตารางล่าสุด\)/.test(t0) && /ยังไม่ได้ตรวจในรอบนี้/.test(t0) && /ตรวจตัวกลางแบบลึก/.test(t0), t0.slice(-300));
+    await hp.click(SEC + ' button:has-text("ตรวจตัวกลางแบบลึก")'); await hp.waitForFunction((q) => /รุ่น r13/.test(document.querySelector(q).innerText), SEC, { timeout: 15000 });
+    const t = await txt(hp, SEC); ok('ตัวกลางแยกขั้นตรวจ (ตั้งค่าแล้ว · ตอบได้รุ่น r13 · อ่านแต่ละตาราง · อ่านภาพที่อนุญาต)', /ตั้งค่าในระบบ\s*ตั้งค่าแล้ว/.test(t) && /ตอบได้ · รุ่น r13/.test(t) && /อ่านตาราง[^\n]*เรือนไทย[^\n]*\s*อ่านได้ · \d+ แถว/.test(t) && /อ่านภาพ GPS ที่อนุญาต[^\n]*\s*(อ่านได้|ไม่มีภาพตัวอย่างให้ตรวจ)/.test(t), t.slice(t.indexOf('HubRelay'), t.indexOf('HubRelay') + 400)); await shot(hp, '11_health_relay_check_MOCK', true);
+    await page.request.get(BASE + '/__test/relay/off'); await hp.reload(); await hp.waitForSelector(SEC + ' table'); const t2 = await txt(hp, SEC);
+    ok('ยังไม่ได้เปิดตัวกลาง → ไฟล์ส่วนตัวขึ้น “อ่านไม่สำเร็จ” พร้อมสาเหตุเฉพาะ (ชุดอื่นยังอ่านสำเร็จ)', /ตัวกลางของเจ้าของไฟล์\s*ไฟล์ต้นทางเป็นส่วนตัว — ยังไม่ได้เปิดตัวกลาง/.test(t2) && /รายงานเหตุการณ์\s*อ่านสำเร็จ/.test(t2)); await H.ctx.close(); }
+  await page.reload(); await page.waitForTimeout(600); await go(page, 'vehicle'); await page.waitForTimeout(900);
+  ok('ยังไม่ได้เปิดตัวกลาง: การ์ดนักศึกษา–จยย. ของผู้ใช้ทั่วไปบอกสั้น ๆ ว่ายังไม่มีข้อมูล ไม่เป็น 0 และไม่มีสาเหตุเชิงเทคนิค', /นักศึกษา – รถจักรยานยนต์\s*ยังไม่มีข้อมูล/.test(await txt(page, '#view')) && !/ตัวกลาง|Apps Script/.test(await txt(page, '#view')), (await txt(page, '#view')).slice(0, 300));
   await page.request.get(BASE + '/__test/relay/on'); await page.reload(); await page.waitForTimeout(600);
   // ---------- 7) ผู้ช่วย AI ----------
   await go(page, 'dashboard'); await page.evaluate(() => { const b = document.querySelector('.seg.period [data-p="today"]'); b && b.click(); }); await lazy(page);
@@ -477,17 +479,17 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   ok('[MOCK AI] ถามผ่าน /api/chat ด้วย session เดียวกัน → ได้คำตอบพร้อมแหล่งข้อมูล', /คำตอบจากบริการ AI จำลอง/.test(await txt(page, '#chatPanel')) && log.api.some((a) => a === 'POST /api/chat'), (await txt(page, '#chatPanel')).slice(-200));
   // รอบ 14·P2: หลักฐานความสด + ปุ่มดูต่อ (หน้าที่อนุญาต) + ทักทายไม่เรียก AI + สรุปช่วงที่กำลังดู (คำนวณจากข้อมูล ไม่ใช้ AI)
   { const ev = await page.evaluate(() => { const m = Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop(); return { tags: Array.from(m.querySelectorAll('.ev-tag')).map((x) => x.textContent), acts: Array.from(m.querySelectorAll('.chat-act a')).map((a) => a.getAttribute('href')), meta: (m.querySelector('.chat-src') || {}).textContent || '' }; });
-    ok('[รอบ 14·P2·MOCK AI] คำตอบมีป้ายความสดรายแหล่ง (อ่านสำเร็จ/ผลอ่านสำเร็จล่าสุด/ไฟล์สรุป) + ปุ่มดูต่อที่เป็นหน้าในระบบ + บอกจำนวนแหล่งที่อ่านและเวลา', ev.tags.length >= 1 && ev.tags.every((t) => /^(อ่านสำเร็จ|ผลอ่านสำเร็จล่าสุด|ไฟล์สรุป)$/.test(t)) && ev.acts.length >= 1 && ev.acts.every((h) => /^#[a-z-]+(\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2})?$/.test(h)) && /อ่านต้นทาง \d+ ส่วน · [\d.]+ วินาที/.test(ev.meta), JSON.stringify(ev)); }
+    ok('[รอบ 14·P2·MOCK AI] คำตอบมีที่มา + ปุ่มดูต่อที่เป็นหน้าในระบบ + บอกเวลาที่ใช้ (ผู้ใช้ทั่วไปไม่มีป้ายความสดและจำนวนแหล่งที่อ่าน)', ev.tags.length === 0 && ev.acts.length >= 1 && ev.acts.every((h) => /^#[a-z-]+(\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2})?$/.test(h)) && /^[\d.]+ วินาที$/.test(ev.meta), JSON.stringify(ev)); }
   { const n0 = log.api.filter((a) => a === 'POST /api/chat').length; await page.fill('#chatPanel textarea', 'สวัสดีครับ'); await page.keyboard.press('Enter'); await page.waitForTimeout(900);
     const t = await page.evaluate(() => (Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop() || {}).textContent || '');
-    ok('[รอบ 14·P2] ทักทาย → ตอบทันทีจากเมนูของระบบ (ไม่ใช้ AI/ไม่อ่านแหล่ง) + มีปุ่ม “สรุปช่วงที่กำลังดู”', /ไม่ได้ใช้ AI และไม่ได้อ่านแหล่งข้อมูล/.test(t) && /สรุปช่วงที่กำลังดู/.test(t) && !/คำตอบจากบริการ AI จำลอง/.test(t) && log.api.filter((a) => a === 'POST /api/chat').length === n0 + 1, t.slice(0, 200)); }
+    ok('[รอบ 14·P2] ทักทาย → ตอบทันทีจากเมนูของระบบ (ไม่ใช้ AI/ไม่อ่านแหล่ง) + มีปุ่ม “สรุปช่วงที่กำลังดู”', /ไม่ได้ใช้ AI/.test(t) && /สรุปช่วงที่กำลังดู/.test(t) && !/คำตอบจากบริการ AI จำลอง/.test(t) && log.api.filter((a) => a === 'POST /api/chat').length === n0 + 1, t.slice(0, 200)); }
   { // รอบ 14.4: “สรุปช่วงที่กำลังดู” ขึ้นกับเดือนปัจจุบัน → ทดสอบในหน้าแยกที่ตรึงเวลาเบราว์เซอร์ 20 พ.ย. 2569 10:00 น. (ข้อมูลจำลองมี ต.ค.–พ.ย.) ไม่ขึ้นกับวันที่รัน
     const SM = await mk(), sp = SM.page; await sp.clock.setFixedTime(new Date('2026-11-20T03:00:00Z'));
     await sp.goto(BASE + '/#dashboard'); await sp.waitForSelector('#loginView'); await login(sp, '0123'); await sp.waitForSelector('#userBox'); await sp.waitForTimeout(1500);
     await sp.click('#chatFab'); await sp.waitForTimeout(300); await sp.fill('#chatPanel textarea', 'สวัสดีครับ'); await sp.keyboard.press('Enter'); await sp.waitForTimeout(900);
   await sp.click('#chatPanel .chat-m.ai:last-child .chat-act button'); await sp.waitForFunction(() => /^สรุป /.test((Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop() || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
   { const sm = await sp.evaluate(() => { const m = Array.from(document.querySelectorAll('#chatPanel .chat-m.ai')).pop(); return { n: m.querySelectorAll('.chat-sum li').length, tags: m.querySelectorAll('.ev-tag').length, meta: (m.querySelector('.chat-src') || {}).textContent || '', act: (m.querySelector('.chat-act a[href^="#traffic"]') || {}).getAttribute ? m.querySelector('.chat-act a[href^="#traffic"]').getAttribute('href') : '' }; });
-    ok('[รอบ 14·P2] “สรุปช่วงที่กำลังดู” → 3–5 ประเด็น + ป้ายความสด + ปุ่มดูรายการเหตุการณ์ตามช่วง · ระบุว่าคำนวณจากข้อมูลโดยตรง (ไม่ใช้ AI)', sm.n >= 3 && sm.n <= 5 && sm.tags >= 1 && /คำนวณจากข้อมูลโดยตรง/.test(sm.meta) && /^#traffic\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/.test(sm.act), JSON.stringify(sm));
+    ok('[รอบ 14·P2] “สรุปช่วงที่กำลังดู” → 3–5 ประเด็น + ปุ่มดูรายการเหตุการณ์ตามช่วง · ระบุว่าคำนวณจากข้อมูลโดยตรง (ไม่ใช้ AI)', sm.n >= 3 && sm.n <= 5 && sm.tags === 0 && !/ไฟล์สรุป|ต้นทาง/.test(sm.meta) && /คำนวณจากข้อมูลโดยตรง/.test(sm.meta) && /^#traffic\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/.test(sm.act), JSON.stringify(sm));
     await shot(sp, '05b_chat_summary_MOCK');
     if (sm.act) { await sp.click('#chatPanel .chat-m.ai:last-child .chat-act a[href^="#traffic"]'); await sp.waitForSelector('.incb-ctl input[type=date]', { timeout: 8000 }).catch(() => {}); await sp.waitForTimeout(400);
       const d = await sp.evaluate(() => Array.from(document.querySelectorAll('.incb-ctl input[type=date]')).map((i) => i.value)), q = sm.act.split('?')[1].split('&').map((x) => x.split('=')[1]);
@@ -512,7 +514,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     const mid = statsN(); await page.evaluate(() => window.__hub.live()); await page.waitForTimeout(200); const after = statsN();
     await page.unroute('**/api/stats?*'); await page.waitForTimeout(3500);
     ok('[รอบ 13·race] คำตอบรุ่น Login ก่อนมาช้า → ไม่ลดตัวนับงานของรุ่นใหม่ (เรียกซ้ำระหว่างรุ่นใหม่ยังรอ = ไม่ยิงคำขอเพิ่ม) · รุ่นใหม่เริ่มอ่านได้ทันที', mid - n0 === 10 && after === mid, 'issued ' + (mid - n0) + ' then +' + (after - mid));
-    ok('[รอบ 13·race] หลัง Login ใหม่ หน้าแสดงข้อมูลของ session ปัจจุบัน (ไม่ค้างหน้า Login / ไม่มี error)', await T(page, '#loginView').count() === 0 && /ระบบอ่านข้อมูล/.test(await txt(page, '#stamp')), await txt(page, '#stamp'));
+    ok('[รอบ 13·race] หลัง Login ใหม่ หน้าแสดงข้อมูลของ session ปัจจุบัน (ไม่ค้างหน้า Login / ไม่มี error)', await T(page, '#loginView').count() === 0 && await T(page, '#userBox').count() === 1 && !/กำลังโหลดข้อมูล/.test(await txt(page, '#view')), (await txt(page, '#view')).slice(0, 200));
     page.off('request', onReq);
   }
   { // ===== รอบ 14.3 (local-mock): Anywheel อ่านจากชีท (GViz จำลอง) แยกคำขอ · เดือนที่ยังไม่มีข้อมูล · แถวใหม่ขึ้นเองหลังรอบอัปเดต · ล้มแล้วใช้ผลสำเร็จล่าสุดโดยไม่เตือนแหล่งอื่น =====
@@ -525,7 +527,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     await go(pg, 'tram'); await pg.waitForTimeout(400);
     const tram = () => pg.evaluate(() => { const h = [...document.querySelectorAll('#view h2, #view h3')].find((x) => /สรุปการใช้จักรยาน Anywheel/.test(x.textContent)); const sec = h && h.closest('section, .sec'); return sec ? sec.innerText.replace(/\s+/g, ' ') : ''; });
     const t1 = await tram();
-    ok('[รอบ 14.3] หน้ารถรางและ Anywheel: แยก “ระบบอ่านข้อมูลเมื่อ …” กับ “ข้อมูลการใช้งานถึง 31 ต.ค. 2569” · ป้าย “เฉลี่ยต่อวันที่มีข้อมูล” · ไม่มีข้อความเดิม “30 มิ.ย.”', /ระบบอ่านข้อมูลเมื่อ/.test(t1) && /ข้อมูลการใช้งานถึง 31 ต\.ค\. 2569/.test(t1) && /เฉลี่ยต่อวันที่มีข้อมูล/.test(t1) && !/30 มิ\.ย\./.test(t1), t1.slice(0, 400));
+    ok('[รอบ 14.3] หน้ารถรางและ Anywheel: แยก “อ่านเมื่อ …” กับ “ข้อมูลการใช้งานถึง 31 ต.ค. 2569” · ป้าย “เฉลี่ยต่อวันที่มีข้อมูล” · ไม่มีข้อความเดิม “30 มิ.ย.”', /อ่านเมื่อ/.test(t1) && /ข้อมูลการใช้งานถึง 31 ต\.ค\. 2569/.test(t1) && /เฉลี่ยต่อวันที่มีข้อมูล/.test(t1) && !/30 มิ\.ย\./.test(t1), t1.slice(0, 400));
     // แถว พ.ย. ใหม่ในต้นทาง → หลังหมดอายุแคช (120 วิ) รอบอัปเดตถัดไปแสดงเอง ไม่ต้อง Deploy/โหลดหน้าใหม่
     await go(pg, 'dashboard'); await lazy(pg); await pg.evaluate(() => { window.__noReload = 1; });
     let adv = 0; const refresh = async () => { adv += 130; await page.request.get(BASE + '/__test/clock/130'); await pg.evaluate(() => window.__hub.live()); await pg.waitForTimeout(1800); };
@@ -534,9 +536,9 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     // ต้นทาง Anywheel ล้ม → ใช้ผลสำเร็จล่าสุด (777) พร้อมบอกเวลา · ไม่ขึ้นแถบเตือนของแหล่งอื่น · ตัวเลขไม่เป็น 0
     await page.request.get(BASE + '/__test/aw/down'); await refresh(); const c3 = await card(), ban3 = await pg.evaluate(() => document.getElementById('banner').hidden);
     await go(pg, 'tram'); await pg.waitForTimeout(400); const t3 = await tram();
-    ok('[รอบ 14.3] Anywheel อ่านล้มหลังเคยสำเร็จ → ยังแสดง 777 (ไม่เติม 0) · หน้า Anywheel บอก “ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ …” · แถบเตือนของเหตุการณ์/L&F/รถเข้า ไม่ขึ้น', c3 && c3.main === '777' && ban3 && /ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ/.test(t3), JSON.stringify({ c3, ban3, t3: t3.slice(0, 300) }));
+    ok('[รอบ 14.3] Anywheel อ่านล้มหลังเคยสำเร็จ → ยังแสดง 777 (ไม่เติม 0) · หน้า Anywheel คงเวลาอ่านครั้งที่ได้ผลนั้น · แถบเตือนของเหตุการณ์/L&F/รถเข้า ไม่ขึ้น', c3 && c3.main === '777' && ban3 && /อ่านเมื่อ/.test(t3) && !/ไม่สำเร็จ/.test(t3), JSON.stringify({ c3, ban3, t3: t3.slice(0, 300) }));
     await page.request.get(BASE + '/__test/aw/up'); await page.request.get(BASE + '/__test/aw/reset'); await refresh(); await go(pg, 'tram'); await pg.waitForTimeout(400); const t4 = await tram();
-    ok('[รอบ 14.3] ต้นทางกลับมา → กลับเป็น “ระบบอ่านข้อมูลเมื่อ” เอง', /ระบบอ่านข้อมูลเมื่อ/.test(t4), t4.slice(0, 200));
+    ok('[รอบ 14.3] ต้นทางกลับมา → เวลาอ่านเป็นรอบใหม่เอง', /อ่านเมื่อ/.test(t4) && (t4.match(/อ่านเมื่อ [^·]+/) || [])[0] !== (t3.match(/อ่านเมื่อ [^·]+/) || [])[0], t4.slice(0, 200));
     await shot(pg, '14_3_anywheel_tram_MOCK'); await M.ctx.close(); await page.request.get(BASE + '/__test/clock/-' + adv);
   }
   { // ===== รอบ 14.5 (local-mock): CCTV อ่านสดจาก CCTV_Requests ผ่านตัวกลาง · ยอดตามช่วง · คำขอใหม่ขึ้นเอง · ล้มแล้วใช้ผลสำเร็จล่าสุด =====
@@ -546,8 +548,8 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     await pg.goto(BASE + '/#cctv'); await pg.waitForSelector('#loginView'); await login(pg, '0123'); await pg.waitForSelector('#userBox'); await pg.waitForTimeout(2500);
     const view = () => pg.evaluate(() => { const k = [...document.querySelectorAll('#view .kpi')].map((x) => x.innerText.replace(/\s+/g, ' ')); const st = (document.querySelector('#view .src-state') || {}).textContent || ''; return { k, st, html: document.getElementById('view').innerText, banner: document.getElementById('banner').hidden }; });
     const v1 = await view();
-    ok('[รอบ 14.5] หน้า CCTV: อ่านสด (ยอดจากต้นทางจำลอง 4 คำขอ · เลขอ้างอิงซ้ำนับครั้งเดียว) · ปิดเคส 3 จาก 4 · พบ/ไม่พบ 1/1 · ยังไม่ระบุผล 2 · ประเภทผู้ขอใหม่ไม่หาย · ป้ายแยก “ระบบอ่านข้อมูลเมื่อ” กับ “คำขอล่าสุด” · คำขอ scope=cctv แยก 1 ครั้ง',
-      /คำขอดูกล้อง 4\s*คำขอ/.test(v1.k[0]) && /ปิดเคสแล้ว 3\s*จาก 4/.test(v1.k[1]) && /1 \/ 1/.test(v1.k[2]) && /ยังไม่ระบุผล 2/.test(v1.k[2]) && /เจ้าหน้าที่ภายนอก/.test(v1.k[3] + v1.k[3]) && /ระบบอ่านข้อมูลเมื่อ/.test(v1.st) && /คำขอล่าสุด 24 พ\.ย\. 2569/.test(v1.st) && nCc === 1, JSON.stringify({ k: v1.k, st: v1.st, nCc }));
+    ok('[รอบ 14.5] หน้า CCTV: อ่านสด (ยอดจากต้นทางจำลอง 4 คำขอ · เลขอ้างอิงซ้ำนับครั้งเดียว) · ปิดเคส 3 จาก 4 · พบ/ไม่พบ 1/1 · ยังไม่ระบุผล 2 · ประเภทผู้ขอใหม่ไม่หาย · ป้ายแยก “อ่านเมื่อ” กับ “คำขอล่าสุด” · คำขอ scope=cctv แยก 1 ครั้ง',
+      /คำขอดูกล้อง 4\s*คำขอ/.test(v1.k[0]) && /ปิดเคสแล้ว 3\s*จาก 4/.test(v1.k[1]) && /1 \/ 1/.test(v1.k[2]) && /ยังไม่ระบุผล 2/.test(v1.k[2]) && /เจ้าหน้าที่ภายนอก/.test(v1.k[3] + v1.k[3]) && /^อ่านเมื่อ/.test(v1.st) && /คำขอล่าสุด 24 พ\.ย\. 2569/.test(v1.st) && nCc === 1, JSON.stringify({ k: v1.k, st: v1.st, nCc }));
     ok('[รอบ 14.5] ไม่มีข้อมูลบุคคลจากชีทในหน้าเว็บ (ชื่อ/เลขบัตรจำลองไม่ปรากฏ)', !/ชื่อสมมติ|1100000000000/.test(v1.html));
     // คำขอใหม่หลัง snapshot → แสดงเองหลังแคชหมดอายุ ไม่ต้องโหลดหน้าใหม่
     await pg.evaluate(() => { window.__noReload = 1; }); let adv = 0; const refresh = async () => { adv += 130; await page.request.get(BASE + '/__test/clock/130'); await pg.evaluate(() => window.__hub.live()); await pg.waitForTimeout(1800); };
@@ -559,12 +561,12 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     ok('[รอบ 14.5] เลือก พ.ย. 2569 → คำขอ 3 · ปิดเคส 2 จาก 3 · บอกชื่อเดือนของยอด (ไม่ใช้ยอดทุกช่วง)', /คำขอดูกล้อง 3\s*คำขอ พฤศจิกายน 2569/.test(v3.k[0]) && /ปิดเคสแล้ว 2\s*จาก 3 พฤศจิกายน 2569/.test(v3.k[1]), JSON.stringify(v3.k));
     // ตัวกลางเป็นรุ่นเดิม/ไม่มีตาราง → ใช้ผลสำเร็จล่าสุดพร้อมเหตุผล · ไม่ขึ้นแถบเตือนของแหล่งอื่น · ไม่เป็น 0
     await page.request.get(BASE + '/__test/cctv/off'); await refresh(); const v4 = await view();
-    ok('[รอบ 14.5] ตัวกลางยังไม่รองรับ CCTV → ใช้ข้อมูลที่อ่านสำเร็จล่าสุด + เหตุผล “ต้องอัปเดตตัวกลางเป็นรุ่น r14” · ยอดไม่เป็น 0 · แถบเตือนของแหล่งอื่นไม่ขึ้น', /ใช้ข้อมูลที่อ่านสำเร็จล่าสุดเมื่อ/.test(v4.st) && /r14/.test(v4.st) && /คำขอดูกล้อง 3\s*คำขอ/.test(v4.k[0]) && v4.banner, JSON.stringify({ st: v4.st, k0: v4.k[0], banner: v4.banner }));
+    ok('[รอบ 14.5] ตัวกลางยังไม่รองรับ CCTV → คงผลที่อ่านได้ล่าสุดและเวลาเดิม · ไม่แสดงสาเหตุเชิงเทคนิค · ยอดไม่เป็น 0 · แถบเตือนของแหล่งอื่นไม่ขึ้น', v4.st === v2.st && !/r14|ไม่สำเร็จ/.test(v4.html) && /คำขอดูกล้อง 3\s*คำขอ/.test(v4.k[0]) && v4.banner, JSON.stringify({ st: v4.st, k0: v4.k[0], banner: v4.banner }));
     await page.request.get(BASE + '/__test/cctv/on'); await refresh(); const v5 = await view();
-    ok('[รอบ 14.5] ตัวกลางกลับมา → “ระบบอ่านข้อมูลเมื่อ” เอง', /ระบบอ่านข้อมูลเมื่อ/.test(v5.st), v5.st);
+    ok('[รอบ 14.5] ตัวกลางกลับมา → เวลาอ่านเป็นรอบใหม่เอง', /^อ่านเมื่อ/.test(v5.st) && v5.st !== v4.st, v5.st);
     await go(pg, 'dashboard'); await pg.waitForTimeout(500);
     const dc = await pg.evaluate(() => { const c = document.querySelector('.xk[data-k="cctv"]'); return c ? (c.innerText + ' ' + document.getElementById('xkm-cctv').textContent).replace(/\s+/g, ' ') : ''; });
-    ok('[รอบ 14.5] Dashboard: การ์ด CCTV ใช้ผลชุดเดียวกัน (เดือนนี้ = 1 คำขอ · คำขอล่าสุด 8 ธ.ค. · สด)', /CCTV 1 คำขอ/.test(dc) && /คำขอล่าสุด 8 ธ\.ค\./.test(dc) && /อ่านสำเร็จ \d/.test(dc), dc);
+    ok('[รอบ 14.5] Dashboard: การ์ด CCTV ใช้ผลชุดเดียวกัน (เดือนนี้ = 1 คำขอ · คำขอล่าสุด 8 ธ.ค. · สด)', /CCTV 1 คำขอ/.test(dc) && /คำขอล่าสุด 8 ธ\.ค\./.test(dc) && /อ่านเมื่อ \d/.test(dc), dc);
     await shot(pg, '14_5_cctv_MOCK'); await M.ctx.close(); await page.request.get(BASE + '/__test/clock/-' + adv); await page.request.get(BASE + '/__test/cctv/reset');
   }
   // ---------- 8) Logout / หมดอายุ ----------
@@ -596,7 +598,7 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   ok('มือถือ: หน้า Login ไม่ล้นจอ ปุ่มสูงพอแตะ', await page.evaluate(() => document.documentElement.scrollWidth <= 390 && document.querySelector('.lg-btn').getBoundingClientRect().height >= 44 && document.querySelector('.lg-card').getBoundingClientRect().width <= 390));
   await shot(page, '07_login_mobile');
   await login(page, '0123'); await page.waitForSelector('.xk'); await go(page, 'traffic'); await page.waitForSelector('.kstrip');
-  ok('มือถือ: บล็อกเหตุการณ์ไม่ล้นจอ · ปุ่มหุ่นยนต์พร้อมป้าย “ถาม AI” อยู่ในแถบบน ไม่ลอยทับเนื้อหาเมื่อเลื่อน', await page.evaluate(async () => { const w = (ms) => new Promise((r) => setTimeout(r, ms)), f = document.getElementById('chatFab'); const fb = f.getBoundingClientRect(), fit = document.documentElement.scrollWidth <= 390 && fb.width <= 90 && fb.height <= 60 && fb.right <= 390 && getComputedStyle(f.querySelector('.fab-t')).display !== 'none'; window.scrollTo(0, 400); await w(120); window.scrollTo(0, 900); await w(350); return fit && !!f.closest('.topbar') && f.getBoundingClientRect().bottom <= document.querySelector('.topbar').getBoundingClientRect().bottom + 1; }));
+  ok('[รอบ 15.8] มือถือ: บล็อกเหตุการณ์ไม่ล้นจอ · ปุ่มหุ่นยนต์พร้อมป้าย “ถาม AI” ลอยมุมขวาล่างตำแหน่งเดิมทุกจุดที่เลื่อน · เลื่อนสุดหน้าแล้วไม่ทับเนื้อหา', await page.evaluate(async () => { const w = (ms) => new Promise((r) => setTimeout(r, ms)), f = document.getElementById('chatFab'), at = () => { const r = f.getBoundingClientRect(); return [Math.round(r.right), Math.round(r.bottom)].join(); }, p0 = at(), fb = f.getBoundingClientRect(); const fit = document.documentElement.scrollWidth <= 390 && fb.width <= 160 && fb.height <= 60 && fb.right <= 390 && fb.right >= 360 && getComputedStyle(f.querySelector('.fab-t')).display !== 'none'; let same = true; for (const y of [400, 900, 1e6, 1e6, 1e6]) { window.scrollTo({ top: y, behavior: 'instant' }); await w(400); same = same && at() === p0; } const r = f.getBoundingClientRect(), hit = [...document.querySelectorAll('#view *, .foot')].some((e) => { const q = e.getBoundingClientRect(); return !e.children.length && q.width && q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom; }); return fit && same && !hit; }));
   await shot(page, '08_incident_block_mobile');
   await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300); await page.tap('#chatFab'); await page.waitForTimeout(300);
   ok('มือถือ: หน้าต่างผู้ช่วยอยู่ในจอ มีปุ่มปิดที่แตะได้ และปิดแล้วปุ่มกลับมา', await page.evaluate(() => { const p = document.getElementById('chatPanel').getBoundingClientRect(), b = document.querySelector('#chatPanel .chat-x, #chatPanel button[aria-label*="ปิด"]'); return p.left >= 0 && p.right <= 391 && p.top >= 0 && !!b && b.getBoundingClientRect().width >= 36; }) && await (async () => { await page.tap('#chatPanel .chat-x, #chatPanel button[aria-label*="ปิด"]'); await page.waitForTimeout(200); return await page.locator('#chatPanel').isHidden() && await page.locator('#chatFab').isVisible(); })());
@@ -606,27 +608,24 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
   // ใช้เมาส์และคีย์บอร์ดตามปกติเท่านั้น (ไม่ force click ไม่สั่งคลิกผ่าน JavaScript)
   {
     const sbw = (p) => p.evaluate(() => Math.round(document.getElementById('sidebar').getBoundingClientRect().width));
-    const canClick = async (p, sel) => { try { await p.click(sel, { timeout: 4000 }); return true; } catch (e) { return false; } };
+    const LEFT = '.sys-fold .fold-btn';      // ปุ่มชิดขอบซ้ายของเนื้อหา (รอบ 15.8: แทนแถบเตือนที่ย้ายไปสุขภาพข้อมูล) — กดที่ขอบซ้าย จุดที่แถบเมนูกางทับ
+    const canClick = async (p, sel) => { try { await p.click(sel, { timeout: 4000, position: sel === LEFT ? { x: 12, y: 12 } : undefined }); return true; } catch (e) { return false; } };
     const inSb = (p) => p.evaluate(() => document.getElementById('sidebar').contains(document.activeElement));
     const trial = (p) => p.evaluate(() => /รุ่นทดลอง|ไม่ใช่ระบบใช้งานจริง|ยังไม่ได้เผยแพร่|Preview/.test(document.body.textContent));
     // ชื่อที่โปรแกรมอ่านหน้าจออ่านต้องมีข้อความที่ตาเห็น
     const misnamed = (p) => p.evaluate(() => { const n = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ''); return [...document.querySelectorAll('a[aria-label],button[aria-label]')].filter((e) => e.getClientRects().length && n(e.innerText) && !n(e.getAttribute('aria-label')).includes(n(e.innerText))).map((e) => (e.id || e.className) + ': ' + e.innerText.replace(/\s+/g, ' ').slice(0, 40)); });
     const open11 = async (park, h) => { const M = await mk(); if (park) await M.page.mouse.move(30, 400); await M.page.goto(BASE + '/#' + h); await M.page.waitForSelector('#loginView'); M.before = await trial(M.page); await login(M.page, '0123'); await M.page.waitForSelector('#userBox'); await M.page.waitForTimeout(1500); return M; };
-    let adv = 0; const breakInc = async (p) => { await p.request.get(BASE + '/__test/scope500/inc/on'); adv += 200; await p.request.get(BASE + '/__test/clock/200'); await p.evaluate(() => window.__hub.live()); await p.waitForSelector('#banner details summary'); };
-    const fixInc = async (p) => { await p.request.get(BASE + '/__test/scope500/inc/off'); };
-
     let M = await open11(true, 'gate'), pg = M.page;
     ok('[รอบ 15.6·เมนู] เคอร์เซอร์จอดริมซ้ายตอนหน้าวาด (ไม่ได้ขยับ) → เมนูไม่กางเอง', await sbw(pg) <= 80, await sbw(pg));
-    await breakInc(pg);
-    const b1 = await canClick(pg, '#banner details summary'), b2 = b1 && await canClick(pg, '#banner .banner-rep button');
-    ok('[รอบ 15.6·เมนู] ปุ่ม “คัดลอกรายงานปัญหา” กดได้ด้วยเมาส์', b1 && b2 && await pg.locator('#banner .banner-rep textarea, #banner .banner-rep-msg').count() > 0);
+    const b1 = await canClick(pg, LEFT), b2 = b1 && await canClick(pg, LEFT);
+    ok('[รอบ 15.6·เมนู] ปุ่มชิดขอบซ้ายของเนื้อหากดได้ด้วยเมาส์', b1 && b2);
     ok('[รอบ 15.6·ป้าย] ก่อนและหลัง Login ไม่มีข้อความ “รุ่นทดลอง/Preview/ไม่ใช่ระบบใช้งานจริง”', !M.before && !(await trial(pg)));
     await go(pg, 'settings'); ok('[รอบ 15.6·ป้าย] หน้าตั้งค่าไม่มีข้อความรุ่นทดลอง', !(await trial(pg)));
     for (const h of ['dashboard', 'accident-map']) { await go(pg, h); if (h === 'dashboard') await lazy(pg); await pg.waitForTimeout(800); const bad = await misnamed(pg); ok('[รอบ 15.6·ชื่อปุ่ม] ' + h + ': ชื่อของลิงก์/ปุ่มมีข้อความที่เห็น', bad.length === 0, bad.join(' | ')); }
 
     // เปิดเมนูด้วยคีย์บอร์ด แล้วกลับไปใช้เมาส์กดปุ่มในเนื้อหา
-    await go(pg, 'gate'); await pg.waitForSelector('#banner:not([hidden]) details summary'); await pg.mouse.move(700, 450, { steps: 4 }); await pg.waitForTimeout(400); await pg.focus('#navToggle'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400); await pg.mouse.move(760, 480, { steps: 4 }); await pg.waitForTimeout(600);
-    ok('[รอบ 15.6·เมนู] เปิดเมนูด้วยคีย์บอร์ดแล้วกลับไปใช้เมาส์ → กด “คัดลอกรายงานปัญหา” ได้', await pg.evaluate(() => document.querySelector('#banner details').open) ? await canClick(pg, '#banner .banner-rep button') : await canClick(pg, '#banner details summary') && await canClick(pg, '#banner .banner-rep button'), await sbw(pg));
+    await go(pg, 'gate'); await pg.waitForSelector(LEFT); await pg.mouse.move(700, 450, { steps: 4 }); await pg.waitForTimeout(400); await pg.focus('#navToggle'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400); await pg.mouse.move(760, 480, { steps: 4 }); await pg.waitForTimeout(600);
+    ok('[รอบ 15.6·เมนู] เปิดเมนูด้วยคีย์บอร์ดแล้วกลับไปใช้เมาส์ → กดปุ่มชิดขอบซ้ายได้', await canClick(pg, LEFT), await sbw(pg));
     // คลิกเมนูด้วยเมาส์ แล้วกดแป้นใดก็ได้ แล้วเลื่อนเมาส์กลับมาที่เนื้อหา
     await go(pg, 'dashboard'); await lazy(pg); await pg.evaluate(() => window.scrollTo(0, 0));
     await pg.mouse.move(30, 300, { steps: 4 }); await pg.waitForTimeout(400);
@@ -637,8 +636,8 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     await pg.focus('#sbLogo'); for (let i = 0; i < 6 && !(await pg.evaluate(() => document.activeElement.getAttribute('data-page') === 'dashboard')); i++) await pg.keyboard.press('Tab'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400);
     const kOpen = await sbw(pg); await pg.mouse.move(720, 430, { steps: 6 }); await pg.mouse.move(760, 460, { steps: 4 }); await pg.waitForTimeout(600);
     ok('[รอบ 15.6·เมนู] เลือกเมนูด้วย Enter แล้วขยับเมาส์ในเนื้อหา → เมนูย่อ', kOpen >= 200 && await sbw(pg) <= 80, kOpen + ' → ' + await sbw(pg));
-    await go(pg, 'gate'); await pg.waitForSelector('#banner:not([hidden]) details summary');      // แถบเตือนนี้แสดงบนหน้ารายงานหมวด ไม่แสดงบน Dashboard
-    ok('[รอบ 15.6·เมนู] ปุ่มรายละเอียดในแถบเตือนกดได้หลังใช้เมนูด้วยคีย์บอร์ด', await canClick(pg, '#banner details summary'));
+    await go(pg, 'gate'); await pg.waitForSelector(LEFT);
+    ok('[รอบ 15.6·เมนู] ปุ่มชิดขอบซ้ายกดได้หลังใช้เมนูด้วยคีย์บอร์ด', await canClick(pg, LEFT));
     // เปิดเมนูด้วยปุ่ม ≡ จากคีย์บอร์ด
     await pg.focus('#navToggle'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400);
     ok('[รอบ 15.6·เมนู] เปิดด้วย Enter → โฟกัสเข้าไปในเมนู', await inSb(pg) && await sbw(pg) >= 200);
@@ -649,10 +648,10 @@ const shot = async (p, name, full) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recur
     ok('[รอบ 15.6·เมนู] Tab ออกจากเมนู → เมนูย่อ ปุ่มที่โฟกัสไม่ถูกบัง', !(await inSb(pg)) && await sbw(pg) <= 80 && !hid, steps);
     // โหมดเปิดค้าง
     await pg.mouse.move(30, 300, { steps: 4 }); await pg.waitForTimeout(400); await canClick(pg, '#sbPin'); await pg.mouse.move(700, 450, { steps: 6 }); await pg.waitForTimeout(600);
-    const pinW = await sbw(pg), pinC = await canClick(pg, '#banner details summary'); ok('[รอบ 15.6·เมนู] เปิดค้าง: เนื้อหาเลื่อนไปทางขวา ปุ่มกดได้', pinW >= 200 && pinC, pinW + ' กดได้ ' + pinC + ' ' + await pg.evaluate(() => { const b = document.getElementById('banner'); return b.hidden + ' ' + !!b.querySelector('details summary') + ' ' + document.getElementById('app').className; }));
+    const pinW = await sbw(pg), pinC = await canClick(pg, LEFT); ok('[รอบ 15.6·เมนู] เปิดค้าง: เนื้อหาเลื่อนไปทางขวา ปุ่มกดได้', pinW >= 200 && pinC, pinW + ' กดได้ ' + pinC);
     await canClick(pg, '#sbPin'); await pg.mouse.move(700, 450, { steps: 6 }); await pg.waitForTimeout(600);
     ok('[รอบ 15.6·เมนู] เลิกตรึง → กลับเป็นย่ออัตโนมัติ', await sbw(pg) <= 80, await sbw(pg));
-    await fixInc(pg); await pg.request.get(BASE + '/__test/clock/-' + adv); await M.ctx.close();
+    await M.ctx.close();
 
     // มือถือ: เมนูปิดอยู่ต้องไม่รับ Tab · เปิดแล้ว Tab อยู่ในเมนู · Esc ปิด
     M = await mk({ width: 390, height: 844 }); pg = M.page; await pg.goto(BASE + '/'); await pg.waitForSelector('#loginView'); await login(pg, '0123'); await pg.waitForSelector('.xk'); await pg.waitForTimeout(600);

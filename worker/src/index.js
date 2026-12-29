@@ -7,7 +7,7 @@ const REPO = 'https://raw.githubusercontent.com/trafficoppe/trafficsystem/';
 const COOKIE = '__Host-hub_s';
 const BKK = 7 * 3600e3;
 export class Err extends Error { constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra; } }
-export const WORKER_REV = 'r15.7';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
+export const WORKER_REV = 'r15.8';      // รอบ 14.1: รุ่นของบริการ (หัว x-hub-rev) — ใช้ยืนยันว่า API ตอบจากรุ่นที่ Deploy ล่าสุด
 const SEC = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin', 'x-hub-rev': WORKER_REV };
 // รอบ 14.1: บันทึกข้อผิดพลาดแบบมีโครงสร้าง (ดูได้จาก real-time logs ของ Pages) — ตัด URL/รหัสยาว/ตัวเลขยาว/อีเมลออกก่อนบันทึก · ไม่บันทึก cookie/token/ข้อมูลดิบ/ข้อมูลบุคคล
 const redact = (t) => String(t == null ? '' : t).replace(/https?:\/\/[^\s'")]+/g, '<url>').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>').replace(/[A-Za-z0-9_-]{24,}/g, '<id>').replace(/\d{6,}/g, '<n>');
@@ -408,9 +408,12 @@ async function session(request, env, deps) {
 }
 // สิทธิ์ผู้ดูแลตรวจกับ ADMIN_CODES “ณ ตอนที่เรียก” ทุกครั้ง (ถอดรหัสออกจากรายการแล้วสิทธิ์หายทันที ไม่ต้องรอ session หมดอายุ)
 async function roleOf(env, staffHash) { for (const c of str(env.ADMIN_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha('staff:' + c)).slice(0, 32) === staffHash) return 'admin'; return 'user'; }
+// รอบ 15.8: สิทธิ์ดู “สุขภาพข้อมูล” (อ่านอย่างเดียว) แยกจากสิทธิ์ผู้ดูแล — HEALTH_CODES (Secret) เปิดให้เห็นสถานะแหล่งข้อมูลและรายการที่ต้องตรวจเท่านั้น
+//   ไม่ให้สิทธิ์แก้รายชื่อเวรหรือเขียนส่วนใด · ผู้ดูแล (ADMIN_CODES) เห็นได้ด้วย · ตรวจทุกคำขอจากค่าใน session ฝั่งบริการ ไม่ใช้ชื่อที่แสดงหรือค่าที่หน้าเว็บส่งมา · ไม่ตั้งค่า = ไม่มีใครเห็น
+async function healthOf(env, staffHash, role) { if (role === 'admin') return true; for (const c of str(env.HEALTH_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha('staff:' + c)).slice(0, 32) === staffHash) return true; return false; }
 async function need(request, env, deps, admin) {
   const s = await session(request, env, deps); if (!s) throw new Err(401, 'no-session');
-  s.role = await roleOf(env, s.staff);
+  s.role = await roleOf(env, s.staff); s.health = await healthOf(env, s.staff, s.role); deps.health = s.health;
   if (admin && s.role !== 'admin') throw new Err(403, 'forbidden'); return s;
 }
 function sameOrigin(request) { const o = request.headers.get('Origin'); if (o && o !== new URL(request.url).origin) throw new Err(403, 'bad-origin'); }
@@ -432,7 +435,7 @@ async function login(request, env, deps, net) {
   const tok = hex(crypto.getRandomValues(new Uint8Array(32))) + hex(crypto.getRandomValues(new Uint8Array(8))), hours = Math.min(Math.max(+env.SESSION_HOURS || 12, 1), 24), now = deps.now();
   await env.DB.batch([env.DB.prepare('DELETE FROM sessions WHERE exp < ?').bind(now), env.DB.prepare('DELETE FROM attempts WHERE exp < ?').bind(now),
     env.DB.prepare('INSERT INTO sessions(id, staff, name, unit, role, created, exp) VALUES(?, ?, ?, ?, ?, ?, ?)').bind(await sha(tok), (await sha('staff:' + code)).slice(0, 32), me.name, me.unit, role, now, now + hours * 3600e3)]);
-  return json({ ok: true, user: { name: me.name, unit: me.unit, role } }, 200, { 'set-cookie': setCookie(tok, hours * 3600) });
+  return json({ ok: true, user: { name: me.name, unit: me.unit, role, health: await healthOf(env, (await sha('staff:' + code)).slice(0, 32), role) } }, 200, { 'set-cookie': setCookie(tok, hours * 3600) });
 }
 
 // ---------- 3.9) Lost & Found: กติกานับรายการชุดเดียวสำหรับยอดรายวัน รายเดือน รายปี รายการในหน้าเว็บ และข้อมูลที่ผู้ช่วย AI ใช้ (รอบ 15.7) ----------
@@ -601,6 +604,27 @@ async function liveStats(env, deps, scope) {
   }));
   return res;
 }
+// รอบ 15.8: คำตอบของ /api/stats แยกตามสิทธิ์ที่บริการ (แคชและผลสำรองเก็บชุดเต็ม แล้วตัดตอนตอบทุกครั้ง)
+//   ผู้ใช้ทั่วไปได้: ยอด ช่วงข้อมูล เวลาอ่าน และสถานะว่าใช้ผลสำรองเมื่อใด · ไม่ได้: รหัสสาเหตุ ขั้นตอนที่ล้ม แถวซ้ำ/ค่าที่ขัดกัน หัวคอลัมน์ จำนวนแถวผิดปกติ และหมายเหตุเชิงเทคนิค
+//   gate.quality.hold = วันที่และประตูที่ใช้เทียบไม่ได้ (ไม่มีค่าของแถว) จำเป็นต่อการตัดสินว่าจะแสดงผลการเทียบหรือไม่ — ผลการเทียบของสองมุมมองจึงเหมือนกัน
+const without = (o, ks) => { const r = { ...o }; ks.forEach((k) => delete r[k]); return r; };
+export function generalStats(r) {
+  const o = { ...r, view: 'general' }; delete o.diag; o.errors = Object.fromEntries(Object.keys(r.errors || {}).map((k) => [k, 'unavailable']));
+  if (r.stale) o.stale = Object.fromEntries(Object.entries(r.stale).map(([k, x]) => [k, { at: x.at }]));
+  if (r.gate) o.gate = { ...r.gate, quality: { hold: globalThis.HUB_METRICS.holdOf(r.gate) } };
+  if (r.lostfound) { const q = r.lostfound.quality || {}; o.lostfound = { ...r.lostfound, quality: { fillErr: q.fillErr ? 'unavailable' : '', newFrom: q.newFrom }, years: (r.lostfound.years || []).map((y) => ({ year: y.year, source: y.source })) }; }
+  if (r.anywheel) o.anywheel = without(r.anywheel, ['quality', 'notes', 'rowsTotal']);
+  if (r.cctv) o.cctv = without(r.cctv, ['quality', 'notes', 'definition']);
+  if (r.studentMoto) o.studentMoto = without(r.studentMoto, ['duplicateRefs', 'rowsWithoutRef', 'rowsNoCount', 'rowsCountMismatch', 'definition']);
+  if (r.ruenthai) o.ruenthai = without(r.ruenthai, ['duplicateRefs', 'rowsWithoutRef', 'rowsCarMismatch', 'definition']);
+  for (const k of ['cctv', 'studentMoto', 'ruenthai']) if (o[k] && o[k].source) o[k].source = str(o[k].source).replace(/\s*\([^()]*(?:ตัวกลาง|gid)[^()]*\)/g, '').replace(/\s*·?\s*(?:อ่านผ่านตัวกลาง|gid \d+)[^·]*/g, '');
+  if (r.incidentsDaily) o.incidentsDaily = { ...r.incidentsDaily, rows: r.incidentsDaily.rows.map((x) => without(x, ['unk'])) };
+  return o;
+}
+// รายการหลัง Login: แถวต้นทางที่ซ้ำและค่าที่ขัดกันเป็นเรื่องของผู้ดูแลข้อมูล
+const generalRows = (k, rows) => (k === 'lostfound' ? rows.map((r) => without(r, ['srcRows', 'conf'])) : rows);
+// รหัสสาเหตุของแหล่งข้อมูล/ตัวกลางไม่ออกไปกับคำตอบของผู้ใช้ทั่วไป (บันทึกใน diag_log ตามเดิม)
+const generalCode = (code) => (/^(source|relay)-/.test(code) ? 'unavailable' : code);
 const cnt = (o, k) => { k = str(k) || '(ไม่ระบุ)'; o[k] = (o[k] || 0) + 1; };
 const topN = (o, n) => { const ks = Object.keys(o).sort((a, b) => o[b] - o[a]); const r = {}; ks.slice(0, n).forEach((k) => { r[k] = o[k]; }); if (ks.length > n) r['อื่น ๆ (' + (ks.length - n) + ' รายการ)'] = ks.slice(n).reduce((a, k) => a + o[k], 0); return r; };
 // นิยาม: 1 RefCode = 1 รายการลงทะเบียน (แบบฟอร์ม) · แถวที่ไม่มี RefCode ไม่นับ (รายงานแยก) · RefCode ซ้ำนับครั้งเดียวและรายงานจำนวนซ้ำ
@@ -694,7 +718,11 @@ const SYSTEM = ['คุณคือ “ผู้ช่วย AI” ของเ�
 const UNVERIFIED = 'ขออภัย คำตอบที่ได้มีตัวเลขที่ไม่ตรงกับสถิติที่ยืนยันแล้ว จึงไม่แสดงผล — ลองถามใหม่โดยระบุหัวข้อและเดือนให้เจาะจง เช่น “เดือนตุลาคม 2569 มีอุบัติเหตุจากยานพาหนะกี่เหตุการณ์”';
 // รอบ 14·P2: ลำดับงาน = ตรวจสิทธิ์/จำกัดความถี่ → เลือกหัวข้อจากคำถาม → (ทักทาย/เมนู: ตอบจากโค้ด ไม่อ่านแหล่ง ไม่เรียกโมเดล) → อ่านเฉพาะแหล่งของหัวข้อ → ตัวเลขคำนวณในโค้ด → โมเดลเรียบเรียง → ตรวจตัวเลข
 //   ไม่รับ SQL/URL/ชื่อ Sheet จากหน้าเว็บ · คำตอบที่เหมือนกัน (คำถามเดียวกัน + ข้อมูลรุ่นเดียวกัน + prompt/โมเดลเดียวกัน) ใช้ซ้ำจากแคช 10 นาที (ไม่เสียโควตาซ้ำ)
-export const PROMPT_VER = 'p15.4';
+export const PROMPT_VER = 'p15.8';
+// รอบ 15.8: ผู้ใช้ทั่วไป — คำตอบบอกยอด ช่วงเวลา และวันที่ของข้อมูล ไม่พูดถึงปัญหาการอ่านหรือรายการที่รอตรวจ
+const SYSTEM_GENERAL = SYSTEM.split('\n').map((x) => (/^ถ้าข้อเท็จจริงหัวข้อใดระบุว่า “ไฟล์สรุป/.test(x) ? 'เวลาที่ระบบอ่านข้อมูลไม่ใช่วันที่ของเหตุการณ์ ให้บอกว่าข้อมูลถึงวันที่ใดเมื่อเกี่ยวข้อง · ไม่พูดถึงวิธีอ่านข้อมูล ไฟล์สรุป แท็บ คอลัมน์ หรือสาเหตุทางเทคนิค'
+  : /^รถเข้าและผู้ไม่สวมหมวกเป็นจำนวน/.test(x) ? 'รถเข้าและผู้ไม่สวมหมวกเป็นจำนวนตามที่เจ้าหน้าที่บันทึก: แยก “ยอดสะสม” กับ “ค่าเฉลี่ยต่อวัน” ให้ชัดและบอกจำนวนวันที่มีข้อมูล · ใช้ทุกประตูที่มีในข้อเท็จจริง · ห้ามบอกว่าตัวเลขมาจากกล้อง · ห้ามคิดร้อยละการไม่สวมหมวก · ถ้าข้อเท็จจริงเขียนว่า “ไม่มีข้อมูล” ห้ามตอบเป็น 0'
+  : /^การเปรียบเทียบ:/.test(x) ? 'การเปรียบเทียบ: ใช้ประโยคที่ขึ้นว่า “เพิ่มขึ้น/ลดลง … เทียบ … กับ …” ในข้อเท็จจริงตามที่เขียน พร้อมช่วงวันที่ของทั้งสองช่วง (คนละช่วงกับยอดของเดือน) · ไม่มีประโยคดังกล่าว = ห้ามบอกว่าเพิ่ม ลด มากกว่า น้อยกว่า หรือให้ร้อยละ และไม่ต้องอธิบายสาเหตุ' : x)).join('\n');
 async function chat(request, env, deps, s) {
   sameOrigin(request);
   const b = await request.json().catch(() => null), act = b && b.action, q = str(b && b.userMessage).slice(0, 500); if (!b || !((act === 'chat' && q) || act === 'summary')) throw new Err(400, 'bad-body');
@@ -714,11 +742,12 @@ async function chat(request, env, deps, s) {
   const [stats, extra] = await Promise.all(['data/stats.json', 'data/extra.json'].map(async (p) => { const r = await asset(env, p, deps, new URL(request.url).origin); if (!r.ok) throw new Err(503, 'stats-unavailable'); return r.json(); }));
   let live = null; if (parts.length) { try { live = await liveStats(env, deps, parts); } catch (e) { live = null; } }          // อ่านเฉพาะส่วนของหัวข้อนี้ (ไม่อ่านครบ 6 แหล่งทุกคำถาม)
   const liveInfo = applyLive(stats, extra, live), tRead = Date.now() - t0;      // ชุดเดียวกับหน้าเว็บ (รวมผลอ่านสำเร็จล่าสุด) · เวลาอ่านของแต่ละหัวข้อ = เวลาอ่านต้นทางจริง
-  if (act === 'summary') { const sm = summarize(stats, extra, ctx, now, liveInfo);
-    return json({ status: 'success', mode: 'summary', label: sm.label, points: sm.points, evidence: sm.evidence, reads: parts, ms: Date.now() - t0, actions: actionsFor(['incidents', 'lostfound', 'gate'], '', ctx, now) }); }
-  const facts = buildFacts(stats, extra, ctx, now, q + ' ' + recentUser, liveInfo);   // เลือกเฉพาะหัวข้อที่เกี่ยวกับคำถาม (รวมคำถามก่อนหน้าเพื่อรองรับคำถามต่อเนื่อง)
+  const view = { health: s.health === true }, reads = view.health ? parts : undefined;      // ผู้ใช้ทั่วไปไม่ได้รับจำนวนส่วนที่อ่าน
+  if (act === 'summary') { const sm = summarize(stats, extra, ctx, now, liveInfo, view);
+    return json({ status: 'success', mode: 'summary', label: sm.label, points: sm.points, evidence: sm.evidence, reads, ms: Date.now() - t0, actions: actionsFor(['incidents', 'lostfound', 'gate'], '', ctx, now) }); }
+  const facts = buildFacts(stats, extra, ctx, now, q + ' ' + recentUser, liveInfo, view);   // เลือกเฉพาะหัวข้อที่เกี่ยวกับคำถาม (รวมคำถามก่อนหน้าเพื่อรองรับคำถามต่อเนื่อง)
   const messages = hist.concat([{ role: 'user', content: q }]).reduce((a, m) => { if (a.length && a[a.length - 1].role === m.role) a[a.length - 1].content += '\n' + m.content; else a.push({ ...m }); return a; }, []);
-  const system = SYSTEM + '\n\nข้อเท็จจริง:\n' + facts.text, model = env.LLM_API_URL && env.LLM_API_KEY && env.LLM_MODEL ? 'ext:' + env.LLM_MODEL : env.AI && env.AI_MODEL ? env.AI_MODEL : '';
+  const system = (view.health ? SYSTEM : SYSTEM_GENERAL) + '\n\nข้อเท็จจริง:\n' + facts.text, model = env.LLM_API_URL && env.LLM_API_KEY && env.LLM_MODEL ? 'ext:' + env.LLM_MODEL : env.AI && env.AI_MODEL ? env.AI_MODEL : '';
   if (!model) throw new Err(503, 'llm-not-configured');
   const cacheReq = deps.cache && !hist.length ? new Request('https://ai-cache.mu-traffic-hub.internal/' + (await sha(PROMPT_VER + '|' + model + '|' + system + '|' + q.replace(/\s+/g, ' ').trim()))) : null;
   let reply = '', cached = false;
@@ -736,14 +765,14 @@ async function chat(request, env, deps, s) {
   if (!reply) throw new Err(502, 'llm-schema');
   reply = reply.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   // ที่มา/วันที่ของข้อมูลที่แสดงใต้คำตอบ: ถ้าคำถามนี้ระบุหัวข้อเอง ใช้เฉพาะหัวข้อนั้น (ไม่สะสมหัวข้อจากคำถามก่อนหน้า)
-  const meta = topicsOf(q).length ? buildFacts(stats, extra, ctx, now, q, liveInfo) : facts;
+  const meta = topicsOf(q).length ? buildFacts(stats, extra, ctx, now, q, liveInfo, view) : facts;
   // รอบ 14·P2: ตัวเลขต้องมาจากข้อเท็จจริงรอบนี้ — ไม่ยอมรับตัวเลขจากบทสนทนาก่อนหน้า (อาจเป็นข้อมูลรุ่นเก่า) หรือเลขที่ผู้ใช้อ้างเอง (ยกเว้นตอนแก้ว่าไม่ถูก)
   // รอบ 15.2: ถ้าหน้าหลักยังไม่สรุปแนวโน้มรถเข้า/หมวก คำตอบที่บอกว่าเพิ่ม/ลดจะถูกแทนด้วยข้อความจากกติกาเดียวกับหน้าหลัก (ตัวเลขคิดในโค้ด)
   let ok = numbersOkP14(reply, facts.text, q) && directionOk(reply, facts.text), ruled = false; if (ok && !trendOk(reply, facts, topicsOf(q).length ? topicsOf(q) : topics)) { reply = facts.gateNote; ruled = true; }
   if (ok && !cached && !ruled && cacheReq) { const w = deps.cache.put(cacheReq, new Response(JSON.stringify({ at: now, reply }), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=600' } })).catch(() => {}); if (deps.waitUntil) deps.waitUntil(w); else await w; }
   const hasNum = /\d/.test(reply.replace(/#[a-z0-9-]+/g, '')), shown = topicsOf(q).length ? topicsOf(q) : topics;
-  return json({ status: 'success', mode: ruled ? 'rule' : cached ? 'cached' : 'llm', reply: ok ? reply.slice(0, 3000) : UNVERIFIED, verified: ok, sources: ok && hasNum ? meta.sources : [], asOf: ok && hasNum ? meta.asOf : '', live: meta.live.length > 0, liveTopics: meta.live, snapshot: ok && hasNum ? meta.snapshot : [],
-    evidence: ok && hasNum ? evidenceFor(shown, stats, extra, liveInfo) : [], actions: actionsFor(shown, q, ctx, now), reads: parts, ms: Date.now() - t0, readMs: tRead });
+  return json({ status: 'success', mode: ruled ? 'rule' : cached ? 'cached' : 'llm', reply: ok ? reply.slice(0, 3000) : UNVERIFIED, verified: ok, sources: ok && hasNum ? meta.sources : [], asOf: ok && hasNum ? meta.asOf : '', live: meta.live.length > 0, liveTopics: meta.live, snapshot: ok && hasNum && view.health ? meta.snapshot : [],
+    evidence: ok && hasNum ? evidenceFor(shown, stats, extra, liveInfo, view) : [], actions: actionsFor(shown, q, ctx, now, hist.filter((m) => m.role === 'user').slice(-1).map((m) => m.content)[0]), reads, ms: Date.now() - t0, readMs: tRead });
 }
 
 // ---------- 7) ภาพภายใน: รับเฉพาะรหัสไฟล์ที่ปรากฏในชุดข้อมูล ไม่รับ URL อิสระ ----------
@@ -893,12 +922,32 @@ async function asset(env, path, deps, origin, versioned) {
   const res = new Response(body, { status: 200, headers: { 'content-type': TYPES[path.split('.').pop()] || 'application/octet-stream', 'cache-control': 'public, max-age=300', ...SEC } });
   if (cache) await cache.put(url, res.clone()); return res;
 }
+/* รอบ 15.8: ไฟล์สรุปที่เปิดได้ก่อน Login ไม่ส่งหมายเหตุคุณภาพข้อมูล (วันที่ซ้ำ ค่าผิดสังเกต สิ่งที่ผู้ดูแลต้องทำ) — ตัดที่บริการ ไม่ใช่ซ่อนในหน้าเว็บ · ผู้ดูแลข้อมูลขอจาก /api/notes
+ * roster / guardManpower คงไว้ เพราะเป็นกติกาการอ่านตารางที่หน้าใช้งานแสดง */
+const NOTE_FILES = ['data/stats.json', 'data/extra.json', 'data/systems.json'], NOTE_KEEP = new Set(['roster', 'guardManpower']);
+export function splitNotes(path, d) {
+  const n = {}, take = (o, k) => { if (o && o.notes) { (n[k[0]] = n[k[0]] || {})[k[1]] = o.notes; delete o.notes; } };
+  if (path === 'data/stats.json') { const M = d.modules || {}; for (const k in M) { take(M[k], ['modules', k]); if (k === 'guardSatisfaction') for (const x of ['central', 'unit']) take(M[k][x], ['sat', x]); } }
+  if (path === 'data/extra.json') { for (const k in d) if (!NOTE_KEEP.has(k) && d[k] && typeof d[k] === 'object') take(d[k], ['extra', k]); if (d.gradGuardGps && d.gradGuardGps.coords) { n.gps = d.gradGuardGps.coords.outsideDetail; delete d.gradGuardGps.coords.outsideDetail; } n.pending = d.pending || {}; delete d.pending; }
+  if (path === 'data/systems.json') { n.systems = {}; for (const c of d.categories || []) for (const x of c.systems || []) { if (x.note) n.systems[x.id] = x.note; delete x.note; } }
+  return n;
+}
+async function publicAsset(env, path, deps, origin, versioned) {
+  const r = await asset(env, path, deps, origin, versioned); if (!r.ok || !NOTE_FILES.includes(path)) return r;
+  const d = await r.clone().json().catch(() => null); if (!d || typeof d !== 'object') return r; splitNotes(path, d);
+  const h = new Headers(r.headers); ['etag', 'content-length', 'content-encoding', 'last-modified'].forEach((k) => h.delete(k)); return new Response(JSON.stringify(d), { status: 200, headers: h });
+}
+async function dataNotes(env, deps, origin) {
+  const out = { modules: {}, sat: {}, extra: {}, systems: {}, pending: {} };
+  for (const p of NOTE_FILES) { const r = await asset(env, p, deps, origin); if (!r.ok) throw new Err(503, 'stats-unavailable'); Object.assign(out, splitNotes(p, await r.json())); }
+  return out;
+}
 const page = (title, msg, ip) => new Response('<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + '</title><body style="font-family:system-ui,sans-serif;max-width:560px;margin:12vh auto;padding:0 20px;color:#14231d"><h1 style="font-size:1.3rem">' + title + '</h1><p>' + msg + '</p>' + (ip ? '<p style="color:#555">IP ที่ระบบเห็น: <b>' + ip.replace(/[^0-9a-fA-F.:]/g, '') + '</b> — แจ้งผู้ดูแลระบบหากควรเข้าได้</p>' : '') + '</body></html>', { status: 403, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SEC } });
 
 // ---------- ตัวจัดเส้นทาง ----------
 // รอบ 14.2: ref ผูกกับ deps ของคำขอนั้น (deps สร้างใหม่ทุกคำขอใน fetch) — ไม่ใช้ตัวแปร global · งานบันทึกที่ไม่มี waitUntil (เช่นในการทดสอบ) รอให้จบก่อนตอบ
 export async function handle(request, env, deps) {
-  deps.ref = str(request.headers.get('cf-ray')).split('-')[0].slice(0, 40) || undefined; deps.diag = { n: 0, seen: new Set(), pending: [] };      // ref = รหัส ray (ไม่มีรหัสศูนย์ท้าย) — หน้าเว็บแสดงรูปแบบเดียวกัน
+  deps.ref = str(request.headers.get('cf-ray')).split('-')[0].slice(0, 40) || undefined; deps.diag = { n: 0, seen: new Set(), pending: [] }; deps.health = undefined;      // health = สิทธิ์ของคำขอนี้ (ตั้งใน need) · ref = รหัส ray (ไม่มีรหัสศูนย์ท้าย) — หน้าเว็บแสดงรูปแบบเดียวกัน
   try { return await handleCore(request, env, deps); } finally { if (deps.diag.pending.length) await Promise.all(deps.diag.pending); }
 }
 async function handleCore(request, env, deps) {
@@ -906,7 +955,7 @@ async function handleCore(request, env, deps) {
   try {
     if (net.mode === 'badconfig') throw new Err(503, 'bad-network-config');
     if (net.mode === 'denied') return api ? json({ ok: false, code: 'network-denied' }, 403) : page('เข้าใช้งานไม่ได้จากเครือข่ายนี้', 'ระบบนี้เปิดให้ใช้เฉพาะเครือข่ายภายในที่กำหนด', net.ip);
-    if (!api) { if (request.method !== 'GET' && request.method !== 'HEAD') throw new Err(405, 'method'); return await asset(env, path === '/' ? 'index.html' : path.slice(1), deps, url.origin, /^\d{4,12}$/.test(url.searchParams.get('v') || '')); }
+    if (!api) { if (request.method !== 'GET' && request.method !== 'HEAD') throw new Err(405, 'method'); return await publicAsset(env, path === '/' ? 'index.html' : path.slice(1), deps, url.origin, /^\d{4,12}$/.test(url.searchParams.get('v') || '')); }
     if (path === '/api/health') {                 // สาธารณะ: สถานะขั้นต่ำเท่านั้น · รายละเอียด/ตรวจแหล่งข้อมูล (?probe=1) เฉพาะผู้ดูแลที่ Login แล้ว
       if (url.searchParams.get('probe') !== '1') return json({ ok: true, now: bkk(deps.now()) });
       await need(request, env, deps, true);
@@ -917,7 +966,7 @@ async function handleCore(request, env, deps) {
     }
     if (path === '/api/relay/enroll' && request.method === 'POST') return await relayEnroll(request, env, deps);
     if (path === '/api/relay/confirm' && request.method === 'POST') return await relayConfirm(request, env, deps);   // เรียกโดยสคริปต์ของเจ้าของไฟล์ (ไม่มี session) — ป้องกันด้วย token ใช้ครั้งเดียว
-    if (path === '/api/me') { const s = await session(request, env, deps); if (s) s.role = await roleOf(env, s.staff); return s ? json({ ok: true, user: { name: s.name, unit: s.unit, role: s.role }, exp: s.exp }) : json({ ok: false, code: 'no-session' }, 401); }
+    if (path === '/api/me') { const s = await session(request, env, deps); if (s) { s.role = await roleOf(env, s.staff); s.health = await healthOf(env, s.staff, s.role); } return s ? json({ ok: true, user: { name: s.name, unit: s.unit, role: s.role, health: s.health }, exp: s.exp }) : json({ ok: false, code: 'no-session' }, 401); }
     const m = request.method;
     if (path === '/api/login' && m === 'POST') return await login(request, env, deps, net);
     if (path === '/api/logout' && m === 'POST') { sameOrigin(request); const tok = cookieOf(request); if (tok) await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(await sha(tok)).run(); return json({ ok: true }, 200, { 'set-cookie': setCookie('x', 0) }); }
@@ -925,12 +974,13 @@ async function handleCore(request, env, deps) {
       // รอบ 14·P1: Server-Timing (มิลลิวินาที · ไม่มีข้อมูลบุคคล/รหัสไฟล์): auth = ตรวจ session · src = อ่านแหล่ง (memo/wait/read) · d1 = ทะเบียนภาพ (จำนวน batch/คำสั่ง) · build = แปลงแถว · ser = JSON
       //   หมายเหตุ: บน Workers นาฬิกาเดินเฉพาะเมื่อมี I/O งาน CPU ล้วน (build/ser) อาจแสดงเป็น 0
       const t1 = Date.now(); deps.tm = { src: 0, how: '', d1: 0, d1b: 0, d1s: 0, d1err: 0 };
-      let rows = await BUILD[k](env, deps); if (k === 'staff') rows = rows.map(PUBLIC_STAFF(env)); const t2 = Date.now();
+      let rows = await BUILD[k](env, deps); if (k === 'staff') rows = rows.map(PUBLIC_STAFF(env)); if (!s.health) rows = generalRows(k, rows); const t2 = Date.now();
       const asOf = bkk((await memoOf(env, k, deps) || { at: deps.now() }).at), body = JSON.stringify({ ok: true, dataset: k, rows, asOf, role: s.role }), t3 = Date.now(), tm = deps.tm;
       const st = 'auth;dur=' + (t1 - t0) + ', src;dur=' + tm.src + ';desc="' + (tm.how || '-') + '", d1;dur=' + tm.d1 + ';desc="batch=' + tm.d1b + ' stmts=' + tm.d1s + (tm.d1err ? ' err' : '') + '", build;dur=' + Math.max(0, t2 - t1 - tm.src - tm.d1) + ', ser;dur=' + (t3 - t2);
       return new Response(body, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...SEC, 'server-timing': st } }); }
-    if (path === '/api/sources' && m === 'GET') { await need(request, env, deps); return json(await sourcesStatus(env, deps, url.searchParams.get('deep') === '1')); }
-    if (path === '/api/stats' && m === 'GET') { await need(request, env, deps); return json(await liveStats(env, deps, url.searchParams.get('scope') || 'all')); }
+    if (path === '/api/sources' && m === 'GET') { if (!(await need(request, env, deps)).health) throw new Err(403, 'forbidden'); return json(await sourcesStatus(env, deps, url.searchParams.get('deep') === '1')); }
+    if (path === '/api/notes' && m === 'GET') { if (!(await need(request, env, deps)).health) throw new Err(403, 'forbidden'); return json({ ok: true, notes: await dataNotes(env, deps, url.origin) }); }
+    if (path === '/api/stats' && m === 'GET') { const s = await need(request, env, deps), r = await liveStats(env, deps, url.searchParams.get('scope') || 'all'); return json(s.health ? { ...r, view: 'health' } : generalStats(r)); }
     if (path === '/api/img' && m === 'GET') { const a = need(request, env, deps); a.catch(() => {}); return await img(request, env, deps, a); }      // รอบ 14·P1: img รอผลตรวจ session ก่อนตอบทุกกรณี
     if (path === '/api/roster' && m === 'GET') return await rosterGet(env, await need(request, env, deps));
     if (path === '/api/roster' && m === 'POST') return await rosterWrite(request, env, deps, await need(request, env, deps, true));
@@ -940,7 +990,8 @@ async function handleCore(request, env, deps) {
   } catch (e) {
     const status = e instanceof Err ? e.status : 500, code = e instanceof Err ? e.code : 'internal', ref = deps.ref;
     if (!(e instanceof Err) || status >= 500) logErr('route-error', { path, status, ref, stage: e && e.stage }, e, env, deps);      // รอบ 14.1: เดิมกลืนสาเหตุ (ไม่มี log)
-    return api ? json(path === '/api/chat' ? { status: 'error', code, ref: status >= 500 ? ref : undefined } : { ok: false, code, ref: status >= 500 ? ref : undefined, ...(e instanceof Err && e.extra ? e.extra : {}) }, status) : new Response('Error', { status, headers: SEC });
+    const shown = deps.health === false ? generalCode(code) : code, plain = shown !== code;      // รอบ 15.8
+    return api ? json(path === '/api/chat' ? { status: 'error', code: shown, ref: status >= 500 ? ref : undefined } : { ok: false, code: shown, ref: status >= 500 ? ref : undefined, ...(e instanceof Err && e.extra && !plain ? e.extra : {}) }, status) : new Response('Error', { status, headers: SEC });
   }
 }
 export const _coldIsolate = () => { memo.clear(); inflight.clear(); };

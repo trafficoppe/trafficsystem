@@ -46,6 +46,8 @@ async function newPage(browser, o) {
     if (incomplete) Object.defineProperty(window, '__HUB_DATA__', { configurable: true, get() { return undefined; }, set(v) { ['incidentsDaily', 'lostfoundDaily'].forEach(k => { if (v.extra && v.extra[k]) v.extra[k].complete = false; }); Object.defineProperty(window, '__HUB_DATA__', { value: v, writable: true, configurable: true }); } });
     Object.defineProperty(window, 'HUB_CONFIG', { configurable: true, get() { return undefined; }, set(v) { Object.assign(v, cfg || {}); Object.defineProperty(window, 'HUB_CONFIG', { value: v, writable: true, configurable: true }); } });
   }, [o.now || BKK('2026-11-15', '18:50'), o.cfg || null, !!o.incomplete]);
+  // บทบาทผู้ดูแลข้อมูลจำลอง: ตั้งจากชุดทดสอบเท่านั้น (ไฟล์ Preview ไม่มีบทบาทนี้ · แพ็กเกจจริงใช้สิทธิ์จาก session)
+  if (o.health) await page.addInitScript(() => { window.__HUB_PREVIEW_ROLE__ = 'health'; });
   await page.route('**/*', route => {
     const req = route.request(), u = req.url();
     if (u.startsWith(BASE) && !u.includes('/mock-api/')) return route.continue();
@@ -69,7 +71,10 @@ const text = async (p, s) => (await T(p, s).first().innerText()).replace(/\s+/g,
 const nowCard = async (p, title) => (await p.locator('.now', { hasText: title }).first().innerText()).replace(/\s+/g, ' ').trim();
 // รอบ 15: หน้าหลัก = ตัวเลขหลัก 5 เรื่อง (.xk) + หมวดอื่น 4 การ์ด (.now) + แนวโน้ม 9 เรื่อง · ส่วนรองสร้างเมื่อเลื่อนใกล้ถึง → lazy() สั่งสร้างครบก่อนตรวจ
 const { readKpi } = require('./kpi_reader.js'), kc = (p, k) => p.evaluate(readKpi, ['', k]);      // รอบ 15.4: การ์ดมีส่วนที่กดขยาย อ่านรวมกันตามลำดับเดิม
-const chk = async (p) => { await p.evaluate(() => document.querySelectorAll('.xc details').forEach(d => { d.open = true; })); return (await p.locator('.xc').innerText()).replace(/\s+/g, ' ').trim(); };
+// รอบ 15.8: กล่องตรวจสอบย้ายไป “ตั้งค่า › สุขภาพข้อมูล” — เปิดหน้าใหม่ด้วยบทบาทผู้ดูแลจำลอง เวลาและข้อมูลชุดเดียวกับกรณีที่ทดสอบ แล้วเลือกช่วงเดียวกัน · คืน { range, text }
+const chk = async (b, o, kind) => { const h = await newPage(b, Object.assign({}, o, { health: true })); await h.page.goto(URL0 + '#data-health'); await h.page.waitForSelector('.hb .xc'); await h.page.click('[data-hb="' + (kind || 'month') + '"]'); await h.page.waitForSelector('[data-hb="' + (kind || 'month') + '"][aria-pressed="true"]');
+  const r = await h.page.evaluate(() => ({ range: document.querySelector('#view .ph p').textContent, text: document.querySelector('.hb').innerText.replace(/\s+/g, ' ').trim() })); r.err = h.log.errors.filter((e) => /PAGEERROR/.test(e)); await h.ctx.close(); return r; };
+const noBox = async (p) => await p.locator('.xc, .hb, #sec-check, a[href="#data-health"]').count() === 0;      // ผู้ใช้ทั่วไป: ไม่มีกล่องตรวจสอบและไม่มีทางเข้า
 const lazy = async (p) => { await p.waitForSelector('.xk'); await p.evaluate(() => document.querySelectorAll('.x-lazy').forEach(n => n.__build && n.__build())); await p.waitForTimeout(350); };
 const per = async (p, k) => { await p.click('.seg.period [data-p="' + k + '"]'); await lazy(p); };
 // ค่าคาดหวังคำนวณใหม่จากไฟล์สรุปโดยตรง (ไม่ใช้โค้ดของหน้าเว็บ)
@@ -80,7 +85,7 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
-  let ctx, page, log, tx;
+  let ctx, page, log, tx, k;
 
   // ===== A) หน้าแรก — วันนี้ = 15 พ.ย. 2569 (วันเดียวกับที่ตรวจข้อมูล) =====
   ({ ctx, page, log } = await newPage(browser));
@@ -97,11 +102,11 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   let c = await kc(page, 'acc');
   ok('วันนี้ไม่มีเหตุ + แหล่งครอบคลุมถึงวันนี้ → แสดง 0 พร้อมเวลาที่อ่าน', /^อุบัติเหตุ 0 ครั้ง/.test(c) && /18:36 น\./.test(c) && /เหตุล่าสุด 13 พ\.ย\./.test(c), c);
   c = await kc(page, 'cars');
-  ok('ต้นทางยังมาไม่ถึงวันนี้ → “ยังไม่มีข้อมูลวันนี้” + วันล่าสุด (ไม่แสดง 0) · กล่องตรวจสอบบอกวันที่ยังไม่บันทึก', /ยังไม่มีข้อมูลวันนี้/.test(c) && /ล่าสุด 10 พ\.ย\.: 20,008 คัน/.test(c) && !/ 0 คัน/.test(c) && /ยังไม่บันทึก 3 วันก่อนหน้า 11–13 พ\.ย\./.test(await chk(page)), c + ' || ' + await chk(page));
+  k = await chk(browser, {}, 'month'); ok('ต้นทางยังมาไม่ถึงวันนี้ → “ยังไม่มีข้อมูลวันนี้” + วันล่าสุด (ไม่แสดง 0) · ผู้ใช้ทั่วไปไม่มีกล่องตรวจสอบ · ผู้ดูแลเห็นวันที่ยังไม่บันทึกของช่วงเดียวกัน', /ยังไม่มีข้อมูลวันนี้/.test(c) && /ล่าสุด 10 พ\.ย\.: 20,008 คัน/.test(c) && !/ 0 คัน/.test(c) && await noBox(page) && /1–15 พ\.ย\. 2569/.test(k.range) && /ไม่มีข้อมูล 3 วัน ยังไม่บันทึก 11–13 พ\.ย\./.test(k.text) && !k.err.length, c + ' || ' + k.range + ' ' + k.text.slice(0, 200));
   c = await nowCard(page, 'รถรางบริการพิเศษ');
   ok('ข้อมูลรายเดือนเท่านั้น → แสดงเดือนล่าสุดพร้อมชื่อเดือน ไม่สร้างค่ารายวัน', /ล่าสุด ต\.ค\. 69/.test(c) && /33 งาน/.test(c) && /ยังไม่มีข้อมูลวันนี้/.test(c), c);
   c = await kc(page, 'cctv');
-  ok('CCTV: ไฟล์สรุปมีเฉพาะยอดรายเดือน → วันนี้บอก “ไม่มียอดรายวัน” ไม่แสดงยอดเดือนเป็นยอดวัน', /ไม่มียอดรายวัน/.test(c) && !/\d คำขอ /.test(c) && !/MLC|LA |PMH/.test(c), c);
+  ok('CCTV: ข้อมูลที่แนบมีเฉพาะยอดรายเดือน → วันนี้บอก “ไม่มียอดรายวัน” ไม่แสดงยอดเดือนเป็นยอดวัน', /ไม่มียอดรายวัน/.test(c) && !/\d คำขอ /.test(c) && !/MLC|LA |PMH/.test(c), c);
   c = await nowCard(page, 'ลานจอดและยานพาหนะ');
   ok('ทะเบียนสินทรัพย์: ยอดทะเบียนล่าสุด + วันที่ข้อมูล', /ทะเบียน ณ 10 พ\.ย\./.test(c) && /7,721 รายการลงทะเบียน/.test(c), c);
   c = await nowCard(page, 'รปภ. และความปลอดภัย');
@@ -113,13 +118,15 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   { const e = incOf('2026-11-01', '2026-11-15'), now = incOf('2026-11-01', '2026-11-14'), prev = incOf('2026-10-01', '2026-10-14'); c = await kc(page, 'acc');
     ok('เดือนนี้: เหตุการณ์ 13 · อุบัติเหตุ/ผู้บาดเจ็บตรงกับที่นับจากแถวรายวัน · ผลต่างและร้อยละตรงกับสูตร พร้อมจำนวนจริง 1–14 พ.ย. กับ 1–14 ต.ค.', e.all === 13 && c.includes('อุบัติเหตุ ' + e.acc + ' ครั้ง') && c.includes('บาดเจ็บ ' + e.inj + ' คน') && /เหตุการณ์ทุกประเภท 13/.test(c) && c.includes((now.acc > prev.acc ? 'เพิ่มขึ้น ' : 'ลดลง ') + Math.abs(now.acc - prev.acc) + ' ครั้ง (' + Math.round(Math.abs(now.acc - prev.acc) / prev.acc * 1000) / 10 + '%) เลขที่ใช้เทียบ 1–14 พ.ย. ' + now.acc + ' ครั้ง 1–14 ต.ค. ' + prev.acc + ' ครั้ง') && c.includes('อุบัติเหตุ ' + e.acc + ' ครั้ง ยอดที่บันทึก 1–15 พ.ย.'), c); }
   c = await kc(page, 'lost'); ok('เดือนนี้: แจ้งหาย 27 · เก็บได้ 6 — ค่าคาดหวังนับจากแท็บ LF_New โดยตรงเมื่อ 15 พ.ย. 18:36 น.', /แจ้งของหาย 27 รายการ/.test(c) && /เก็บของได้ 6/.test(c), c);
-  c = await kc(page, 'cars'); ok('เดือนนี้: รถเข้าแสดงยอดสะสม + ค่าเฉลี่ยต่อวันจาก ' + GNOV.days + ' วันที่มีข้อมูล · ผลที่ไม่มีค่ารายประตู → แสดงยอดที่บันทึกของสองช่วง ไม่สรุปแนวโน้ม', c.includes('รถเข้า ' + N(GNOV.cars + GNOV.motorcycles) + ' คัน ยอดที่บันทึก 1–10 พ.ย. เฉลี่ย ' + N(Math.round((GNOV.cars + GNOV.motorcycles) / GNOV.days)) + ' คัน/วัน จาก ' + GNOV.days + ' วันที่มีข้อมูล') && /ยังไม่สรุปแนวโน้ม เนื่องจากไม่มีค่ารายประตูให้ตรวจ ยอดที่บันทึกของสองช่วง \(ครบ 10 วัน\) 1–10 พ\.ย\. [\d,]+ คัน 1–10 ต\.ค\. [\d,]+ คัน/.test(c) && !/เข้าออก|%|เพิ่มขึ้น|ลดลง/.test(c), c);
+  c = await kc(page, 'cars'); ok('เดือนนี้: รถเข้าแสดงยอดสะสม + ค่าเฉลี่ยต่อวันจาก ' + GNOV.days + ' วันที่มีข้อมูล · ผลที่ไม่มีค่ารายประตู → ไม่แสดงผลเปรียบเทียบ (ไม่มีข้อความเตือน)', c.includes('รถเข้า ' + N(GNOV.cars + GNOV.motorcycles) + ' คัน ยอดที่บันทึก 1–10 พ.ย. เฉลี่ย ' + N(Math.round((GNOV.cars + GNOV.motorcycles) / GNOV.days)) + ' คัน/วัน จาก ' + GNOV.days + ' วันที่มีข้อมูล') && !/ยังไม่สรุป|เนื่องจาก|เทียบ/.test(c) && !/เข้าออก|%|เพิ่มขึ้น|ลดลง/.test(c), c);
+  { await page.click('.x-t button:has-text("รถเข้า")'); await page.waitForTimeout(300); const note = await text(page, '.x-t'); const tb = page.locator('.x-t button:has-text("ดูเป็นตาราง")'); await tb.click(); await page.waitForTimeout(300); const rows = await page.$$eval('.x-t table tbody tr', (n) => n.map((x) => x.innerText.replace(/\s+/g, ' ').trim())), pick = (d) => rows.filter((x) => x.indexOf(d + ' พ.ย.') === 0)[0] || ''; await page.locator('.x-t button:has-text("ดูเป็นกราฟ")').click();
+    ok('กราฟรถเข้าเดือนนี้: วันที่ 11–13 ไม่มีบันทึก = เว้นช่อง/“ไม่มีข้อมูล” ไม่ใช่ 0 · มีคำอธิบายสั้น ไม่มีป้ายเตือน', [11, 12, 13].every((d) => /ไม่มีข้อมูล/.test(pick(d)) && !/ 0( |$)/.test(pick(d))) && /ช่องที่เว้นไว้ไม่มีบันทึก · เลข 0 คือบันทึก 0/.test(note) && !/ยังไม่สรุป|รอยืนยัน/.test(note), [11, 12, 13].map(pick).join(' | ') + ' || ' + note.slice(-200)); }
   c = await kc(page, 'helmet'); ok('เดือนนี้: ผู้ไม่สวมหมวก แสดงยอดสะสมและค่าเฉลี่ยเป็นราย ไม่ใช่อัตรา · ใช้คำ “จำนวนตามข้อมูลที่เจ้าหน้าที่บันทึก”', c.includes(N(GNOV.noHelmet) + ' ราย ยอดที่บันทึก 1–10 พ.ย. เฉลี่ย ' + N(Math.round(GNOV.noHelmet / GNOV.days)) + ' ราย/วัน') && /จำนวนตามข้อมูลที่เจ้าหน้าที่บันทึก/.test(c) && !/%|กล้อง/.test(c), c);
-  c = await kc(page, 'cctv'); ok('เดือนนี้: CCTV 16 คำขอ (ไฟล์สรุป 9 ธ.ค.) · ไม่มีรายวัน → ยังเทียบเดือนที่ยังไม่จบไม่ได้', /16 คำขอ/.test(c) && /ยังเทียบช่วงก่อนไม่ได้/.test(c), c);
-  c = await chk(page); ok('กล่องตรวจสอบ: วันขาด 11–13 พ.ย. แยกจาก 0 · ค่าที่ต้องตรวจสอบ 5 พ.ย. พร้อมทั้งสองค่า', /ไม่มีข้อมูล 3 วัน ยังไม่บันทึก 11–13 พ\.ย\./.test(c) && /ค่าที่ต้องตรวจสอบ 1 รายการ 5 พ\.ย\. จยย\. 1,097 คัน ไม่สวมหมวก 1,097 ราย/.test(c), c.slice(0, 300));
+  c = await kc(page, 'cctv'); ok('เดือนนี้: CCTV 16 คำขอ (ข้อมูลที่แนบ 9 ธ.ค.) · ไม่มีรายวัน → ไม่แสดงผลเปรียบเทียบของเดือนที่ยังไม่จบ', /16 คำขอ/.test(c) && !/เทียบ|เพิ่มขึ้น|ลดลง|%/.test(c), c);
+  k = await chk(browser, {}, 'month'); c = k.text; ok('[ผู้ดูแลจำลอง] สุขภาพข้อมูล เดือนนี้: วันขาด 11–13 พ.ย. แยกจาก 0 · ค่าที่ต้องตรวจสอบ 5 พ.ย. พร้อมทั้งสองค่า', /ไม่มีข้อมูล 3 วัน ยังไม่บันทึก 11–13 พ\.ย\./.test(c) && /ค่าที่ต้องตรวจสอบ 1 รายการ 5 พ\.ย\. จยย\. 1,097 คัน ไม่สวมหมวก 1,097 ราย/.test(c) && /1–15 พ\.ย\. 2569/.test(k.range), k.range + ' ' + c.slice(0, 300));
   await per(page, 'last'); { const e = incOf('2026-10-01', '2026-10-31'), a = incOf('2026-10-01', '2026-10-30').acc, z = incOf('2026-09-01', '2026-09-30').acc, lt = await kc(page, 'lost'); c = await kc(page, 'acc'); ok('เดือนก่อน (ต.ค.): เหตุการณ์ 21 · อุบัติเหตุตรงกับแถวรายวันและเทียบ 30 วันเท่ากัน · Lost & Found ที่มีแค่ยอดเต็มเดือน → บอกจำนวนวัน พักร้อยละ', c.includes('อุบัติเหตุ ' + e.acc + ' ครั้ง') && /เหตุการณ์ทุกประเภท 21/.test(c) && c.includes('เลขที่ใช้เทียบ 1–30 ต.ค. ' + a + ' ครั้ง 1–30 ก.ย. ' + z + ' ครั้ง') && /ลดลง 31 รายการ เลขที่ใช้เทียบ 1–31 ต\.ค\. 74 รายการ 31 วัน 1–30 ก\.ย\. 105 รายการ 30 วัน เทียบเต็มเดือน จำนวนวันไม่เท่ากัน \(31 กับ 30 วัน\)/.test(lt) && !/%/.test(lt), c + ' || ' + lt); }
   await per(page, 'year');
-  { const e = incOf('2026-01-01', '2026-11-15'); c = await kc(page, 'acc'); ok('ปีนี้: เหตุการณ์ 68 · ไม่มีข้อมูลปีก่อน → บอกเหตุผล ไม่เทียบ', c.includes('อุบัติเหตุ ' + e.acc + ' ครั้ง') && /เหตุการณ์ทุกประเภท 68/.test(c) && /ยังเทียบช่วงก่อนไม่ได้ ข้อมูลเริ่ม ก\.ค\. 2569/.test(c), c); }
+  { const e = incOf('2026-01-01', '2026-11-15'); c = await kc(page, 'acc'); ok('ปีนี้: เหตุการณ์ 68 · ไม่มีข้อมูลปีก่อน → ไม่แสดงผลเปรียบเทียบ', c.includes('อุบัติเหตุ ' + e.acc + ' ครั้ง') && /เหตุการณ์ทุกประเภท 68/.test(c) && !/เทียบ|เพิ่มขึ้น|ลดลง|%/.test(c), c); }
   c = await nowCard(page, 'จักรยาน Anywheel'); ok('[รอบ 14.3] ปีนี้: Anywheel 628,025 ครั้ง (ม.ค.–ต.ค. 2569 จากไฟล์สรุปที่อ่านต้นทาง 20 พ.ย.) + “ข้อมูลการใช้งานถึง 31 ต.ค. 2569” · ไม่มีข้อความเดิม 30 มิ.ย.', /628,025 ครั้ง/.test(c) && /ข้อมูลการใช้งานถึง 31 ต\.ค\. 2569/.test(c) && /เฉลี่ย\/วันที่มีข้อมูล/.test(c) && !/30 มิ\.ย\./.test(c), c);
   await per(page, 'custom');
   await page.selectOption('.dash-head select[aria-label="เดือนเริ่มต้น"]', '2026-10'); await page.selectOption('.dash-head select[aria-label="เดือนสิ้นสุด"]', '2026-10'); await lazy(page);
@@ -147,9 +154,9 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   c = await kc(page, 'lost'); ok('วันนี้ = 10 พ.ย.: แจ้งหาย 2 · เก็บได้ 1', /แจ้งของหาย 2 รายการ/.test(c) && /เก็บของได้ 1/.test(c), c);
   await ctx.close();
   ({ ctx, page, log } = await newPage(browser, { now: BKK('2026-11-20') })); await page.goto(T0); await page.waitForSelector('.xk');
-  c = await kc(page, 'acc'); ok('วันนี้ = 20 พ.ย. (หลังวันที่อ่าน): “ยังไม่มีตัวเลขของช่วงนี้” ไม่ใช่ 0 · กล่องตรวจสอบบอกว่าไฟล์สรุปถึงวันใด', /ยังไม่มีตัวเลขของช่วงนี้/.test(c) && /15 พ\.ย\. 2569 18:36/.test(c) && !/ 0 ครั้ง/.test(c) && /ไฟล์สรุปยังไม่ถึงวันนี้ มีข้อมูลถึง 15 พ\.ย\. 2569/.test(await chk(page)), c);
+  c = await kc(page, 'acc'); k = await chk(browser, { now: BKK('2026-11-20') }, 'month'); ok('วันนี้ = 20 พ.ย. (หลังวันที่อ่าน): “ยังไม่มีตัวเลขของช่วงนี้” + ข้อมูลถึงวันใด ไม่ใช่ 0 · ผู้ดูแลเห็นว่าไฟล์สรุปยังไม่ถึงวันนี้', /ยังไม่มีตัวเลขของช่วงนี้/.test(c) && /15 พ\.ย\. 2569 18:36/.test(c) && !/ 0 ครั้ง/.test(c) && await noBox(page) && /ไฟล์สรุปยังไม่ถึงวันนี้ มีข้อมูลถึง 15 พ\.ย\. 2569/.test(k.text), c + ' || ' + k.text.slice(0, 200));
   ok('หัววันที่เปลี่ยนตามวันเปิดจริง', /วันนี้ 20 พ\.ย\. 2569/.test(await text(page, '.dash-meta')));
-  await per(page, 'month'); c = await kc(page, 'acc'); ok('เดือนนี้ เมื่อผลที่มีอ่านถึง 15 พ.ย.: เทียบถึงวันที่ 14 เท่านั้น (ไม่นับ 15–19 เป็น 0)', /เลขที่ใช้เทียบ 1–14 พ\.ย\. \d+ ครั้ง 1–14 ต\.ค\. \d+ ครั้ง/.test(c) && /นับถึง 15 พ\.ย\. 18:36 น\. เท่านั้น/.test(c), c);
+  await per(page, 'month'); c = await kc(page, 'acc'); ok('เดือนนี้ เมื่อผลที่มีอ่านไว้ถึง 15 พ.ย. (เก่ากว่าเมื่อวาน): แสดงยอดพร้อม “ข้อมูลถึง 15 พ.ย.” · ไม่ใช้ทำแนวโน้มข้ามช่วง ไม่นับ 15–19 เป็น 0', /ยอดที่บันทึก 1–15 พ\.ย\./.test(c) && /ข้อมูลถึง 15 พ\.ย\. 18:36 น\./.test(c) && !/เทียบ|เพิ่มขึ้น|ลดลง|%/.test(c), c);
   await ctx.close();
   // เส้นแบ่งวันตามเวลาไทย (เบราว์เซอร์ทดสอบตั้งเขตเวลา America/New_York): 23:59 ยังเป็น 15 พ.ย. · 00:01 เป็น 16 พ.ย. ซึ่งเลยวันที่อ่านต้นทาง
   ({ ctx, page, log } = await newPage(browser, { now: BKK('2026-11-15', '23:59') })); await page.goto(T0); await page.waitForSelector('.xk');
@@ -162,8 +169,8 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   // อ่านต้นทางไม่ครบ (complete = false): ห้ามแสดง 0 แม้วันที่ตรวจจะเป็นวันนี้ และกราฟ 14 วันต้องจบที่รายการล่าสุด ไม่เติมศูนย์ต่อท้าย
   ({ ctx, page, log } = await newPage(browser, { incomplete: true })); await page.goto(T0); await page.waitForSelector('.xk');
   c = await kc(page, 'acc'); const cLF2 = await kc(page, 'lost');
-  ok('อ่านต้นทางไม่ครบ → “ยังยืนยันตัวเลขวันนี้ไม่ได้” + วันล่าสุด (ไม่แสดง 0)', /ยังยืนยันตัวเลขวันนี้ไม่ได้/.test(c) && /ล่าสุด 13 พ\.ย\./.test(c) && !/0 ครั้ง/.test(c) && /ยังยืนยันตัวเลขวันนี้ไม่ได้/.test(cLF2), c + ' || ' + cLF2);
-  await per(page, 'month'); c = await kc(page, 'acc'); ok('อ่านต้นทางไม่ครบ → เดือนนี้บอกว่ายอดอาจต่ำกว่าจริง และไม่เทียบช่วงก่อน', /ยอดอาจต่ำกว่าจริง/.test(c) && /ยังเทียบช่วงก่อนไม่ได้ อ่านต้นทางไม่ครบ/.test(c) && /อ่านต้นทางไม่ครบ/.test(await chk(page)), c);
+  ok('อ่านต้นทางไม่ครบ → “ยังไม่มีตัวเลขของวันนี้” + วันล่าสุด (ไม่แสดง 0)', /ยังไม่มีตัวเลขของวันนี้/.test(c) && /ล่าสุด 13 พ\.ย\./.test(c) && !/0 ครั้ง/.test(c) && /ยังไม่มีตัวเลขของวันนี้/.test(cLF2), c + ' || ' + cLF2);
+  await per(page, 'month'); c = await kc(page, 'acc'); k = await chk(browser, { incomplete: true }, 'month'); ok('อ่านต้นทางไม่ครบ → เดือนนี้บอก “ข้อมูลบางส่วน” ไม่เทียบช่วงก่อน · ผู้ดูแลเห็นสาเหตุ', /ข้อมูลบางส่วน/.test(c) && !/เทียบ|เพิ่มขึ้น|ลดลง|%/.test(c) && await noBox(page) && /อ่านต้นทางไม่ครบ/.test(k.text), c + ' || ' + k.text.slice(0, 200));
   await ctx.close();
 
   // ===== C) รายงานประจำเดือน =====
@@ -173,13 +180,13 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   ok('รายงานประจำเดือน: 10 หมวดตามลำดับ ไม่มีการ์ดภาพรวมซ้ำของหน้าแรก', ids === 'incidents,lostfound,gate,map,anywheel,tram,tram-dept,cctv,parking,guard' && await T(page, '.ov, .now').count() === 0, ids);
   ok('ค่าเริ่มต้น = เดือนปัจจุบัน (พ.ย. 69)', (await page.$$eval('.chips .chip[aria-pressed="true"]', n => n.map(x => x.textContent).join())) === 'พ.ย. 69');
   const tiles = async id => page.$$eval('#sec-' + id + ' .tile', n => n.map(x => x.innerText.replace(/\s+/g, ' ').trim()));
-  let ti = await tiles('incidents'); ok('พ.ย.: เหตุการณ์ 13 · ผู้บาดเจ็บ/ป่วย 9 (เปลี่ยนตามเดือน ไม่คงค่า 39)', /13/.test(ti[0]) && /9 คน/.test(ti[4]) && /ไม่มีข้อมูลยืนยัน/.test(ti[5]), ti.join(' | '));
+  let ti = await tiles('incidents'); ok('พ.ย.: เหตุการณ์ 13 · ผู้บาดเจ็บ/ป่วย 9 (เปลี่ยนตามเดือน ไม่คงค่า 39)', /13/.test(ti[0]) && /9 คน/.test(ti[4]) && /ผู้เสียชีวิต ไม่มีข้อมูล/.test(ti[5]) && !/ 0/.test(ti[5]), ti.join(' | '));
   await page.click('.chips .chip:text-is("ต.ค. 69")'); await page.waitForTimeout(400);
   ti = await tiles('incidents'); const tl = await tiles('lostfound'), tg = await tiles('gate'), tt = await tiles('tram'), ta = await tiles('anywheel'), tc = await tiles('cctv');
   ok('ต.ค.: เหตุการณ์ 21 · ยานพาหนะ 7 · ทั่วไป 4 · ผู้บาดเจ็บ 4', /21/.test(ti[0]) && /7/.test(ti[1]) && /4/.test(ti[2]) && /4 คน/.test(ti[4]), ti.slice(0, 5).join(' | '));
   ok('ต.ค.: L&F แจ้งหาย 74 · เก็บได้ 34 · แบบรับคืน 16 ฉบับ · สถานะรับคืนแล้ว 20 (แยกกัน)', /74/.test(tl[0]) && /34/.test(tl[1]) && /16 ฉบับ/.test(tl[2]) && /20/.test(tl[3]), tl.join(' | '));
-  ok('ต.ค.: รถยนต์เข้า ' + GOCT.cars.toLocaleString('en-US') + ' · จยย. ' + GOCT.motorcycles.toLocaleString('en-US') + ' (ตรงกับไฟล์ข้อมูล) · รถออกไม่มีข้อมูล + ป้าย “มีเฉพาะจำนวนรถเข้า”', tg[0].includes(GOCT.cars.toLocaleString('en-US')) && tg[1].includes(GOCT.motorcycles.toLocaleString('en-US')) && tg.some(x => /รถออก ยังไม่มีข้อมูลยืนยัน/.test(x)) && /มีเฉพาะจำนวนรถเข้า/.test(await text(page, '#sec-gate .rep-h')), tg.join(' | '));
-  ok('ต.ค.: รถราง 33 งาน 58 รอบ 324 กม. 39 คัน-ครั้ง 29.7 ชม. · ผู้โดยสารไม่มีข้อมูล', /33/.test(tt[0]) && /58/.test(tt[1]) && /324/.test(tt[2]) && /39/.test(tt[3]) && /29\.7/.test(tt[4]) && /ต้นทางไม่มีข้อมูล/.test(tt[5]), tt.join(' | '));
+  ok('ต.ค.: รถยนต์เข้า ' + GOCT.cars.toLocaleString('en-US') + ' · จยย. ' + GOCT.motorcycles.toLocaleString('en-US') + ' (ตรงกับไฟล์ข้อมูล) · รถออกไม่มีข้อมูล + ป้าย “มีเฉพาะจำนวนรถเข้า”', tg[0].includes(GOCT.cars.toLocaleString('en-US')) && tg[1].includes(GOCT.motorcycles.toLocaleString('en-US')) && tg.some(x => /รถออก ไม่มีข้อมูล/.test(x)) && /มีเฉพาะจำนวนรถเข้า/.test(await text(page, '#sec-gate .rep-h')), tg.join(' | '));
+  ok('ต.ค.: รถราง 33 งาน 58 รอบ 324 กม. 39 คัน-ครั้ง 29.7 ชม. · ผู้โดยสารไม่มีข้อมูล', /33/.test(tt[0]) && /58/.test(tt[1]) && /324/.test(tt[2]) && /39/.test(tt[3]) && /29\.7/.test(tt[4]) && /ผู้ใช้บริการ ไม่มีข้อมูล/.test(tt[5]), tt.join(' | '));
   ok('[รอบ 14.3] ต.ค.: Anywheel 70,257 ครั้ง · 103,309 กม. (ตรงยอดอ้างอิงจากชีท)', /70,257/.test(ta[0]) && ta.some((x) => /103,309/.test(x)), ta.join(' | '));
   ok('CCTV: MLC/LA/PMH = “ยังไม่มีข้อมูล” (ไม่ใช่ 0)', tc.filter(x => /ยังไม่มีข้อมูล/.test(x)).length === 3 && !tc.some(x => /^(MLC|LA|PMH) 0/.test(x)), tc.join(' | '));
   ok('รถรางแยกส่วนงาน ต.ค. 2569: รวม 33 งาน 58 รอบ', /33.*58/.test((await text(page, '#sec-tram-dept tfoot'))));
@@ -193,6 +200,9 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   ({ ctx, page, log } = await newPage(browser));
   await page.goto(URL0 + '#accident-map'); await page.waitForSelector('#mapSvg .leaflet-tile', { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(400);
   ok('[MOCK ไทล์] แผนที่เต็มหน้า: Leaflet · 37 จุด · รายการจุด', await T(page, '#mapSvg .leaflet-tile').count() > 0 && /37 จุด/.test(await text(page, '#mapNote')) && await T(page, '#mapList .ml > li').count() === 37);
+  { const PTS = require(ROOT + '/data/stats.json').modules.accidentMap, links = []; for (let i = 0; i < 37; i++) { await page.locator('#mapList .ml > li').nth(i).locator('.linkish').first().click(); links.push(await page.locator('#mapDetail a[href*="google.com/maps"]').first().getAttribute('href')); }
+    const got = links.map((u) => decodeURIComponent(u).split('query=')[1]).sort(), want = PTS.points.map((q) => q.lat + ',' + q.lng).sort(), out = PTS.points.filter((q) => q.lat < PTS.box.latMin || q.lat > PTS.box.latMax || q.lng < PTS.box.lngMin || q.lng > PTS.box.lngMax).length;
+    ok('แผนที่: ปุ่ม Google Maps ของทั้ง 37 จุดใช้พิกัดเดิมในไฟล์ข้อมูลทุกตัว · บอกจุดนอกกรอบวิทยาเขต ' + out + ' จุด', JSON.stringify(got) === JSON.stringify(want) && out === 1 && /นอกกรอบวิทยาเขต 1 จุด/.test(await T(page, '#view').innerText()) && !/ชีทต้นทาง/.test(await T(page, '#view').innerText()), got.length + ' ' + out); }
   await page.click('#mapTools .chip:has-text("ทั่วไป")'); await page.waitForTimeout(300); ok('กรองประเภท “ทั่วไป” = 12 จุด', await T(page, '#mapList .ml > li').count() === 12);
   await page.click('#mapTools .chip:has-text("ทุกประเภท")'); await page.click('#mapList .ml > li:nth-child(4) .linkish'); await page.waitForTimeout(300);
   ok('กดจุด → รายละเอียด + ปุ่ม Google Maps · ไม่มีข้อมูลผู้แจ้ง', await T(page, '#mapDetail a[href*="google.com/maps"]').count() === 1 && !/ผู้แจ้ง|โทร|เบอร์/.test(await T(page, '#view').innerText()));
@@ -248,14 +258,15 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   ok('ไม่มี Console/Page error (หน้ารายการ)', sysErrors(log).length === 0, sysErrors(log).slice(0, 2).join(' || '));
   await ctx.close();
   ({ ctx, page, log } = await newPage(browser, { gvizDown: true })); await open(page, 'vehicle-fleet'); await page.waitForSelector('.dv-err');
-  ok('[MOCK] ต้นทางเชื่อมต่อไม่ได้ → ข้อความสาเหตุ + ปุ่มลองใหม่ (ไม่ใช่หน้าว่าง)', /เชื่อมต่อแหล่งข้อมูลไม่ได้/.test(await text(page, '.dv-err')) && /รหัสสาเหตุ: network/.test(await text(page, '.dv-err')) && await T(page, '.dv-err button').count() === 1); await ctx.close();
+  ok('[MOCK] ต้นทางเชื่อมต่อไม่ได้ → ข้อความสั้น + ปุ่มลองใหม่ (ไม่ใช่หน้าว่าง) · ผู้ใช้ทั่วไปไม่เห็นรหัสหรือชื่อแท็บ', /เชื่อมต่อไม่ได้/.test(await text(page, '.dv-err')) && !/รหัส|แท็บ/.test(await text(page, '.dv-err')) && await T(page, '.dv-err button').count() === 1, await text(page, '.dv-err')); await ctx.close();
+  { const h = await newPage(browser, { gvizDown: true, health: true }); await h.page.goto(URL0 + '#vehicle-fleet'); await h.page.waitForSelector('.dv-err'); const t = await text(h.page, '.dv-err'); ok('[MOCK · ผู้ดูแลจำลอง] กรณีเดียวกัน เห็นชื่อแท็บ รหัส และลิงก์สุขภาพข้อมูล', /แท็บ “.+” · รหัส network/.test(t) && await h.page.locator('.dv-err a[href="#data-health"]').count() === 1, t); await h.ctx.close(); }
 
   // ===== F) ข้อมูลภายใน: ไม่มีสิทธิ์ต้องไม่ได้ข้อมูล =====
   ({ ctx, page, log } = await newPage(browser));
-  for (const h of ['staff', 'staff-ops', 'area-inspect', 'area-assist', 'area-traffic', 'report-radio']) { tx = await open(page, h); await page.waitForSelector('.dv-err'); ok('ค่าเริ่มต้น: ' + h + ' ไม่เรียกแหล่งข้อมูลใด และแจ้งว่าต้องเข้าสู่ระบบภายใน', /ต้องเข้าสู่ระบบภายใน/.test(tx) && /รหัสสาเหตุ: noapi/.test(tx) && log.gviz === 0 && log.api.length === 0); }
+  for (const h of ['staff', 'staff-ops', 'area-inspect', 'area-assist', 'area-traffic', 'report-radio']) { tx = await open(page, h); await page.waitForSelector('.dv-err'); ok('ค่าเริ่มต้น: ' + h + ' ไม่เรียกแหล่งข้อมูลใด และแจ้งว่าต้องเข้าสู่ระบบภายใน', /ต้องเข้าสู่ระบบภายใน/.test(tx) && !/รหัส/.test(tx) && log.gviz === 0 && log.api.length === 0); }
   await page.screenshot({ path: OUT + '/10_staff_requires_signin.png' }); await ctx.close();
   ({ ctx, page, log } = await newPage(browser, { cfg: { dataApiUrl: BASE + '/mock-api/data' }, apiStatus: 401 })); tx = await open(page, 'staff'); await page.waitForSelector('.dv-err');
-  ok('[MOCK API 401] บริการปฏิเสธ → ไม่มีรายชื่อ/รูปในหน้า', /ไม่มีสิทธิ์ดูข้อมูลส่วนนี้/.test(tx) && /auth 401/.test(tx) && await T(page, '.it').count() === 0 && !/บุคลากรสมมติ/.test(tx)); await ctx.close();
+  ok('[MOCK API 401] บริการปฏิเสธ → ไม่มีรายชื่อ/รูปในหน้า', /ไม่มีสิทธิ์ดูข้อมูลส่วนนี้/.test(tx) && !/รหัส|401/.test(tx) && await T(page, '.it').count() === 0 && !/บุคลากรสมมติ/.test(tx)); await ctx.close();
   ({ ctx, page, log } = await newPage(browser, { cfg: { dataApiUrl: BASE + '/mock-api/data' } }));
   tx = await open(page, 'staff'); await page.waitForSelector('.it'); ok('[MOCK API] บุคลากร: 24 คน · ตัวกรองหน่วย 19/4', /24 คน/.test(await text(page, '.lu-count')) && /ปฏิบัติการจราจรและรักษาความปลอดภัย 19/.test(await text(page, '.lu-bar')) && /ยุทธศาสตร์และพัฒนาระบบความปลอดภัย 4/.test(await text(page, '.lu-bar')));
   await page.screenshot({ path: OUT + '/11_staff_MOCKDATA.png', fullPage: true });
@@ -266,7 +277,7 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   await page.click('.it-grid .it >> nth=0 >> .it-b'); await page.waitForSelector('.dlg'); ok('ให้ความช่วยเหลือ: คลิกภาพ → รายละเอียด + ภาพ + “ต้นทางยังไม่ได้บันทึกรายละเอียดการช่วยเหลือ”', /ต้นทางยังไม่ได้บันทึกรายละเอียดการช่วยเหลือ/.test(await text(page, '.dlg')) && await T(page, '.dlg .gal2').count() === 1); await page.keyboard.press('Escape');
   tx = await open(page, 'report-radio'); await page.waitForSelector('.tbl'); ok('[MOCK API] รายงานวิทยุ: 33 รายการ ตาราง + รายละเอียด', /33 รายการ/.test(await text(page, '.lu-count')) && await T(page, '.tbl tbody tr').count() === 20);
   tx = await open(page, 'report-daily'); await page.waitForTimeout(400);
-  ok('รายงานประจำวัน (15 พ.ย.): เหตุการณ์ 0 · รถเข้า “ไม่มีข้อมูลของวันนี้” · L&F 0', /เหตุการณ์ทั้งหมด 0/.test(tx.replace(/\s+/g, ' ')) && /ไม่มีข้อมูลของวันนี้/.test(tx) && /แจ้งของหาย 0/.test(tx.replace(/\s+/g, ' ')), '');
+  ok('รายงานประจำวัน (15 พ.ย.): เหตุการณ์ 0 · รถเข้า “ไม่มีบันทึกของวันนี้” · L&F 0', /เหตุการณ์ทั้งหมด 0/.test(tx.replace(/\s+/g, ' ')) && /ไม่มีบันทึกของวันนี้/.test(tx) && /แจ้งของหาย 0/.test(tx.replace(/\s+/g, ' ')), '');
   await page.fill('.ph input[type=date]', '2026-11-10'); await page.dispatchEvent('.ph input[type=date]', 'change'); await page.waitForTimeout(500); tx = (await T(page, '#view').innerText()).replace(/\s+/g, ' ');
   ok('รายงานประจำวัน (10 พ.ย.): เหตุการณ์ 3 · รถยนต์เข้า 12,998 · แจ้งหาย 2 · [MOCK API] บันทึกวิทยุของวัน', /เหตุการณ์ทั้งหมด 3/.test(tx) && /12,998/.test(tx) && /แจ้งของหาย 2/.test(tx) && await T(page, '.dv .tbl tbody tr').count() > 0);
   await page.screenshot({ path: OUT + '/13_report_daily.png', fullPage: true });
@@ -344,8 +355,8 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   const overflow = async () => page.evaluate(() => { const w = document.documentElement.clientWidth; return Array.from(document.querySelectorAll('#view *')).filter(n => { const r = n.getBoundingClientRect(); return r.width > 0 && (r.right > w + 1 || r.left < -1) && !n.closest('.tbl-wrap, .jump, .leaflet-container, svg, .chips'); }).slice(0, 4).map(n => n.className || n.tagName).join(','); });
   ok('มือถือ หน้าแรก: ไม่ล้นจอ · ไม่มีตาราง · ตัวเลขหลัก 5 + หมวดอื่น 4', (await overflow()) === '' && await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1) && await T(page, '#view table').count() === 0 && await T(page, '.xk').count() === 5 && await T(page, '.now').count() === 4, await overflow());
   await page.screenshot({ path: OUT + '/17_mobile_dashboard_top.png' }); await page.screenshot({ path: OUT + '/18_mobile_dashboard_full.png', fullPage: true });
-  ok('มือถือ: ปุ่มผู้ช่วย AI (หุ่นยนต์ + ถาม AI) อยู่ในแถบบน ขนาดแตะได้ ไม่ลอยทับเนื้อหาเมื่อเลื่อนลง เลื่อนขึ้น หรือถึงท้ายหน้า', await page.evaluate(async () => { document.documentElement.style.scrollBehavior = 'auto'; const f = document.getElementById('chatFab'), w = (ms) => new Promise(r => setTimeout(r, ms)), good = () => { const a = f.getBoundingClientRect(), t = document.querySelector('.topbar').getBoundingClientRect(); return !!f.closest('.topbar') && a.width >= 44 && a.height >= 44 && a.top >= t.top && a.bottom <= t.bottom + 1 && t.top === 0 && getComputedStyle(f).position === 'static'; };
-    const r = [good()]; for (const y of [500, 900, 820, document.body.scrollHeight, 0]) { window.scrollTo(0, y); await w(120); r.push(good()); } return r.every(Boolean); }));
+  ok('มือถือ: ปุ่มผู้ช่วย AI (หุ่นยนต์ + ถาม AI) ลอยมุมขวาล่างตำแหน่งเดิม ขนาดแตะได้ ทั้งตอนเลื่อนลง เลื่อนขึ้น และท้ายหน้า · ท้ายหน้าไม่ทับเนื้อหา', await page.evaluate(async () => { document.documentElement.style.scrollBehavior = 'auto'; const f = document.getElementById('chatFab'), w = (ms) => new Promise(r => setTimeout(r, ms)), at = () => { const a = f.getBoundingClientRect(); return [a.right, a.bottom].map(Math.round).join(); }, p0 = at(), a = f.getBoundingClientRect(); const fit = a.width >= 44 && a.height >= 44 && a.right <= innerWidth && a.right > innerWidth - 40 && a.bottom <= innerHeight && a.bottom > innerHeight - 40 && getComputedStyle(f).position === 'fixed';
+    const r = [fit]; for (const y of [500, 900, 820, 1e6, 1e6, 1e6]) { window.scrollTo(0, y); await w(350); r.push(at() === p0); } const q = f.getBoundingClientRect(); r.push(![...document.querySelectorAll('#view *, .foot')].some((e) => { const b = e.getBoundingClientRect(); return !e.children.length && b.width && b.right > q.left && b.left < q.right && b.bottom > q.top && b.top < q.bottom; })); window.scrollTo(0, 0); await w(200); return r.every(Boolean); }));
   await page.evaluate(() => window.scrollTo(0, 0)); await page.tap('#chatFab'); await page.waitForTimeout(250);
   ok('มือถือ: หน้าต่างผู้ช่วย AI เป็นแผ่นล่างเต็มความกว้าง ปิดได้', (await T(page, '#chatPanel').boundingBox()).width >= 388); await page.tap('.chat-x');
   const c2 = T(page, '.trend >> nth=0').locator('g.col').nth(2); await c2.scrollIntoViewIfNeeded(); await c2.tap(); await page.waitForTimeout(200); const tb = await T(page, '#tip').boundingBox();
@@ -357,8 +368,8 @@ const open = async (p, h, sel) => { await p.goto(URL0 + '#' + h); await p.waitFo
   // ===== รอบ 14 · P1b: แบบทดสอบหมวกนิรภัยเป็น “ลิงก์ระบบ” — ไม่ขึ้น “ไม่มีข้อมูลยืนยัน” และไม่ถูกนับเป็นระบบที่เชื่อมต่อไม่ได้ =====
   ({ ctx, page, log } = await newPage(browser)); await page.goto(URL0 + '#gate'); await page.waitForSelector('.sys-fold', { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(500);
   { const r = await page.evaluate(() => { const card = Array.from(document.querySelectorAll('.card.sys')).find((c) => /แบบทดสอบโครงการรณรงค์สวมหมวกนิรภัย/.test(c.textContent)); const fold = card && card.closest('.sys-fold');
-      return card ? { pill: card.querySelector('.pill').textContent, na: !!card.querySelector('.kpi-na'), link: !!card.querySelector('a.btn'), foldPill: fold && fold.querySelector('.fold-h .pill') ? fold.querySelector('.fold-h .pill').textContent : '' } : null; });
-    ok('[รอบ 14·P1b] แบบทดสอบหมวกนิรภัย: ป้าย “ลิงก์ระบบ” + ปุ่มเปิดแบบทดสอบ · ไม่ขึ้น “ไม่มีข้อมูลยืนยัน” · หัวกลุ่มไม่นับเป็นระบบที่เชื่อมต่อไม่ได้', r && /ลิงก์ระบบ/.test(r.pill) && !r.na && r.link && !/เชื่อมต่อไม่ได้/.test(r.foldPill), JSON.stringify(r)); }
+      return card ? { pill: !!card.querySelector('.pill'), na: !!card.querySelector('.kpi-na'), link: !!card.querySelector('a.btn'), foldPill: !!(fold && fold.querySelector('.fold-h .pill')) } : null; });
+    ok('[รอบ 14·P1b] แบบทดสอบหมวกนิรภัย: ปุ่มเปิดแบบทดสอบ · ไม่ขึ้น “ไม่มีข้อมูล” · ผู้ใช้ทั่วไปไม่เห็นป้ายสถานะการเชื่อมต่อ', r && !r.pill && !r.na && r.link && !r.foldPill, JSON.stringify(r)); }
   await ctx.close();
 
   // ===== L) index.html (ไฟล์แยก) =====

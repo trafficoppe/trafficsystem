@@ -14,4 +14,6 @@ vcss=$(cksum < assets/hub.css | cut -d' ' -f1); vjs=$(cksum < assets/hub.js | cu
 sed -e "s|href=\"assets/hub.css\"|href=\"assets/hub.css?v=$vcss\"|" -e "s|src=\"assets/hub.js\"|src=\"assets/hub.js?v=$vjs\"|" -e "s|src=\"assets/metrics.js\"|src=\"assets/metrics.js?v=$vmx\"|" index.html > site/index.html
 grep -q "hub.js?v=$vjs" site/index.html && grep -q "metrics.js?v=$vmx" site/index.html || { echo "ใส่รุ่นไฟล์ใน index.html ไม่สำเร็จ"; exit 1; }
 cp worker/dist/worker.js site/_worker.js
+# รอบ 15.8: โหมด/บทบาทจำลองของ Preview ต้องไม่ติดมากับแพ็กเกจ (หน้าเว็บจริงใช้สิทธิ์จาก session เท่านั้น)
+if grep -rlE '__HUB_PREVIEW(_ROLE)?__ *= *[^=]|__HUB_DATA__ *= *[^=]|/__test/' site; then echo "พบโหมดจำลองในแพ็กเกจ — หยุด"; exit 1; fi
 echo "site/ พร้อม: $(find site -type f | wc -l) ไฟล์"

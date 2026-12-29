@@ -86,7 +86,7 @@ const fetchMock = async (u, o) => { u = String(u);
   return new Response('', { status: 404 }); };
 let NOW = Date.parse('2026-11-15T19:00:00+07:00');
 const deps = { fetch: fetchMock, now: () => NOW };
-const ENV = (o = {}) => Object.assign({ DB: db, ASSET_REF: '7c183a7', ADMIN_CODES: '4567', SHEET_MAIN: 'MOCKMAIN', SHEET_LF: 'MOCKLF', SHEET_OPS: 'MOCKOPS', SHEET_EVENTS: 'MOCKEV', SHEET_GPS: 'MOCKGPS', SHEET_ANYWHEEL: 'MOCKAW', AI_MODEL: '@cf/mock/model',
+const ENV = (o = {}) => Object.assign({ DB: db, ASSET_REF: '7c183a7', ADMIN_CODES: '4567', HEALTH_CODES: '0123, 8899',      /* รอบ 15.8: ชุดนี้ตรวจมุมมองผู้ดูแลข้อมูล (เห็นรหัสสาเหตุ) · มุมมองผู้ใช้ทั่วไปอยู่ที่ tests/r158.test.mjs */ SHEET_MAIN: 'MOCKMAIN', SHEET_LF: 'MOCKLF', SHEET_OPS: 'MOCKOPS', SHEET_EVENTS: 'MOCKEV', SHEET_GPS: 'MOCKGPS', SHEET_ANYWHEEL: 'MOCKAW', AI_MODEL: '@cf/mock/model',
   AI: { run: async (model, input) => { aiCalls.push({ model, input }); if (ENV.aiThrow) throw new Error(ENV.aiThrow); return { response: ENV.aiReply || 'เดือน พ.ย. 2569 มีเหตุการณ์รวม 3 เหตุการณ์ (ข้อมูล ณ 15 พ.ย. 2569 19:00 น.)' }; } } }, o);
 let db = d1();
 const req = (p, o = {}) => new Request('https://hub.example.test' + p, { method: o.method || 'GET', headers: Object.assign({ 'CF-Connecting-IP': o.ip || '10.20.5.9' }, o.cookie ? { Cookie: o.cookie } : {}, o.origin ? { Origin: o.origin } : {}, o.inm ? { 'If-None-Match': o.inm } : {}, o.ray ? { 'cf-ray': o.ray } : {}, o.body ? { 'content-type': 'application/json' } : {}), body: o.body ? JSON.stringify(o.body) : undefined });

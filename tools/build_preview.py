@@ -11,6 +11,16 @@ cfg = (root / "config.js").read_text(encoding="utf-8")
 data = {"stats": json.loads((root / "data/stats.json").read_text(encoding="utf-8")),
         "systems": json.loads((root / "data/systems.json").read_text(encoding="utf-8")),
         "extra": json.loads((root / "data/extra.json").read_text(encoding="utf-8"))}
+# รอบ 15.8: ไฟล์ตัวอย่าง = มุมมองผู้ใช้ทั่วไป ตัดหมายเหตุคุณภาพข้อมูลชุดเดียวกับที่บริการตัด (splitNotes ใน worker/src/index.js — tests/r158.test.mjs เทียบให้ตรงกัน)
+for k, m in data["stats"]["modules"].items():
+    m.pop("notes", None)
+    if k == "guardSatisfaction":
+        for x in ("central", "unit"): (m.get(x) or {}).pop("notes", None)
+for k, m in data["extra"].items():
+    if k not in ("roster", "guardManpower") and isinstance(m, dict): m.pop("notes", None)
+(data["extra"].get("gradGuardGps", {}).get("coords") or {}).pop("outsideDetail", None); data["extra"].pop("pending", None)
+for c in data["systems"]["categories"]:
+    for x in c["systems"]: x.pop("note", None)
 blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
 lcss = (root / "assets/vendor/leaflet.css").read_text(encoding="utf-8")
 # ป้าย “รุ่นทดลอง (Preview)” ใส่เฉพาะไฟล์ตัวอย่าง — index.html ที่ขึ้นระบบจริงใช้ข้อความระบบงานภายใน

@@ -310,6 +310,12 @@
     })).filter(Boolean).join(" \xB7 ");
   }
   function dupGates(x, kind, gates) {
+    if (x.hold) {
+      var h = x.hold[kind] || [];
+      return h.indexOf("?") >= 0 ? gates.length ? gates.slice() : ["?"] : gates.filter(function(g) {
+        return h.indexOf(g) >= 0;
+      });
+    }
     var R = x.rows || [], P = PART[kind], A = R[0], all = gates.length ? gates.slice() : ["?"];
     if (R.length < 2) return all;
     if (!gates.length || !R.every(function(r) {
@@ -331,7 +337,9 @@
   }
   function dupList(G) {
     var q = G.quality || {};
-    return q.duplicates || (q.duplicateDates || []).map(function(d) {
+    return q.hold ? q.hold.map(function(x) {
+      return { date: x.date, rows: [], hold: x };
+    }) : q.duplicates || (q.duplicateDates || []).map(function(d) {
       return { date: d, rows: [] };
     });
   }
@@ -579,8 +587,25 @@
     };
     return name + " " + trendTxt(c, unit) + (w && out ? (/^เนื่องจาก/.test(w) ? " " : " \u0E40\u0E19\u0E37\u0E48\u0E2D\u0E07\u0E08\u0E32\u0E01") + w : "") + (!S ? "" : S.sum ? " \xB7 \u0E22\u0E2D\u0E14\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 " + t(S.rows[0]) + " \u0E41\u0E25\u0E30 " + t(S.rows[1]) : " \xB7 \u0E40\u0E17\u0E35\u0E22\u0E1A" + (S.avg ? "\u0E04\u0E48\u0E32\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " : " ") + t(S.rows[0]) + " \u0E01\u0E31\u0E1A " + t(S.rows[1])) + (w && !out ? " \xB7 \u0E02\u0E49\u0E2D\u0E08\u0E33\u0E01\u0E31\u0E14: " + w : "") + (c.sub ? " \xB7 " + cmpSentence(subName(c.sub), c.sub.cmp, unit) : "");
   }
+  function tooOld(readDay, to, today) {
+    return !readDay || readDay < addDays(today, -1) && readDay <= to;
+  }
+  function hasCmp(c) {
+    return !!c && c.state !== "none";
+  }
+  function holdOf(G) {
+    var gs = G.gates || [];
+    return dupList(G).map(function(x) {
+      return { date: x.date, cars: dupGates(x, "cars", gs), helmet: dupGates(x, "helmet", gs) };
+    }).filter(function(x) {
+      return x.cars.length || x.helmet.length;
+    });
+  }
   root.HUB_METRICS = {
-    version: "15.4",
+    version: "15.8",
+    hasCmp,
+    holdOf,
+    tooOld,
     TH: TH2,
     mTh: mTh2,
     dTh: dTh2,
@@ -750,11 +775,11 @@ var isAcc = (t) => /อุบัติเหตุ/.test(t);
 var dayRows = (rows, a, b, f) => sum(rows, (r) => r.date >= a && r.date <= b ? f(r) : 0);
 function comparers(stats, extra, liveInfo, today) {
   const M = stats && stats.modules || {}, X = extra || {}, T = liveInfo && liveInfo.topics || {}, inc = M.incidents, incD = X.incidentsDaily, lf = M.lostfound, lfd = X.lostfoundDaily, g = M.gate, c = M.cctv, day = (s) => String(s || "").slice(0, 10);
-  const cnt2 = (R, o) => MX.countPeriod({ from: R.from, to: R.to, n: R.n, ...o });
+  const cnt2 = (R, o) => MX.countPeriod({ from: R.from, to: R.to, n: R.n, ...o }), old = (R, rd) => MX.tooOld(day(rd), R.to, today);
   return {
-    inc: (R, all) => !inc || !inc.monthly || !incD || incD.complete !== true ? null : cnt2(R, { readDay: day(T.incidents || incD.checkedAt), first: inc.monthly[0].month, count: (a, b) => dayRows(incD.rows, a, b, (r) => all || isAcc(r.type) ? r.count : 0) }),
-    lost: (R) => !lf || !lf.monthly || !lf.monthly.length ? null : MX.lostPeriod({ from: R.from, to: R.to, n: R.n, year: lf, readDay: day(T.lostfound || lf.updated), day: lfd, dayRead: day(lfd && lfd.checkedAt) }),
-    cctv: (R) => !c || !c.monthly || !c.monthly.length ? null : MX.cctvPeriod({ from: R.from, to: R.to, n: R.n, cctv: c, readDay: day(T.cctv || c.readAt || c.checkedAt || c.updated) }),
+    inc: (R, all) => !inc || !inc.monthly || !incD || incD.complete !== true || old(R, T.incidents || incD.checkedAt) ? null : cnt2(R, { readDay: day(T.incidents || incD.checkedAt), first: inc.monthly[0].month, count: (a, b) => dayRows(incD.rows, a, b, (r) => all || isAcc(r.type) ? r.count : 0) }),
+    lost: (R) => !lf || !lf.monthly || !lf.monthly.length || old(R, T.lostfound || lf.updated) ? null : MX.lostPeriod({ from: R.from, to: R.to, n: R.n, year: lf, readDay: day(T.lostfound || lf.updated), day: lfd, dayRead: day(lfd && lfd.checkedAt) }),
+    cctv: (R) => !c || !c.monthly || !c.monthly.length || old(R, T.cctv || c.readAt || c.checkedAt || c.updated) ? null : MX.cctvPeriod({ from: R.from, to: R.to, n: R.n, cctv: c, readDay: day(T.cctv || c.readAt || c.checkedAt || c.updated) }),
     gate: (R, kind, only) => g && g.daily && g.daily.length ? MX.gatePeriod({ gate: g, kind, from: R.from, to: R.to, n: R.n, today, only }) : null
   };
 }
@@ -762,9 +787,10 @@ var qty = (S, u) => S.days ? n(S.total) + " " + u : "\u0E44\u0E21\u0E48\u0E21\u0
 var avgQ = (S, u) => S.days ? MX.avgTxt(S.avg) + " " + u + "/\u0E27\u0E31\u0E19" : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25";
 var carQ = (rows, sep) => qty(MX.gateSum(rows, "cars"), "\u0E04\u0E31\u0E19") + " (\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "c"), "\u0E04\u0E31\u0E19") + sep + "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "m"), "\u0E04\u0E31\u0E19") + ")";
 var dayLine = (cnt2, a, b, unit, today) => n(cnt2(a, b)) + " " + unit + (a !== b ? "" : " (" + (a === today ? "\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E27\u0E32\u0E19 " : "\u0E27\u0E31\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32 ") + n(cnt2(addDay(a, -1), addDay(a, -1))) + " \xB7 7 \u0E27\u0E31\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E23\u0E27\u0E21 " + n(cnt2(addDay(a, -7), addDay(a, -1))) + ")");
-function dayLines(stats, extra, liveInfo, today, a, b) {
+function dayLines(stats, extra, liveInfo, today, a, b, view) {
+  const plain = !!view && view.health !== true;
   const M = stats && stats.modules || {}, X = extra || {}, T = liveInfo && liveInfo.topics || {}, inc = X.incidentsDaily, lf = M.lostfound, lfd = X.lostfoundDaily, g = M.gate, c = M.cctv, day = (s) => String(s || "").slice(0, 10), o = {}, now = a === b && a === today, what = now ? "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : "\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49";
-  const no = (at) => "\u0E22\u0E31\u0E07\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E02\u0E2D\u0E07" + what + "\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49" + (at ? " \u2014 \u0E1C\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E21\u0E37\u0E48\u0E2D " + dTh(at) : ""), line = (cnt2, unit) => dayLine(cnt2, a, b, unit, today);
+  const no = (at) => plain ? "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E02\u0E2D\u0E07" + what + (at ? " \u2014 \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E16\u0E36\u0E07 " + dTh(at) : "") : "\u0E22\u0E31\u0E07\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E02\u0E2D\u0E07" + what + "\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49" + (at ? " \u2014 \u0E1C\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E21\u0E37\u0E48\u0E2D " + dTh(at) : ""), line = (cnt2, unit) => dayLine(cnt2, a, b, unit, today);
   if (inc && inc.rows) {
     const cnt2 = (all) => (x, y) => dayRows(inc.rows, x, y, (r) => all || isAcc(r.type) ? r.count : 0), rd = T.incidents || inc.checkedAt;
     o.incidents = inc.complete === true && day(rd) >= b ? "\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38 " + line(cnt2(false), "\u0E04\u0E23\u0E31\u0E49\u0E07") + " \xB7 \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E17\u0E38\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17 " + line(cnt2(true), "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C") : no(rd);
@@ -776,7 +802,7 @@ function dayLines(stats, extra, liveInfo, today, a, b) {
   if (g && g.daily && g.daily.length) {
     const D = MX.inDays(g.daily, a, b), L = g.daily[g.daily.length - 1], one = (R) => "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + carQ(R, " ") + " \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(MX.gateSum(R, "helmet"), "\u0E23\u0E32\u0E22");
     const sc = MX.scopeTxt(D, g.gates, MX.inDays(g.daily, a.slice(0, 7) + "-01", lastDay(b.slice(0, 7)))), dup = MX.pending(g, a, b).dup.map((x) => x.date);
-    o.gate = D.length ? one(D) + (a === b ? "" : " \u0E08\u0E32\u0E01 " + n(D.length) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25") + (sc ? " \xB7 " + sc : "") + (dup.length ? " \xB7 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 1 \u0E41\u0E16\u0E27 \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E2B\u0E25\u0E31\u0E07\u0E2A\u0E38\u0E14: " + MX.dayList(dup, 3) : "") : (now ? "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07" + (a === b ? "\u0E27\u0E31\u0E19\u0E19\u0E31\u0E49\u0E19" : "\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E31\u0E49\u0E19") + " (\u0E44\u0E21\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)") + " \u2014 \u0E27\u0E31\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E04\u0E37\u0E2D " + dTh(L.date) + ": " + one([L]);
+    o.gate = D.length ? one(D) + (a === b ? "" : " \u0E08\u0E32\u0E01 " + n(D.length) + (plain ? " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25")) + (sc && !plain ? " \xB7 " + sc : "") + (dup.length && !plain ? " \xB7 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 1 \u0E41\u0E16\u0E27 \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E2B\u0E25\u0E31\u0E07\u0E2A\u0E38\u0E14: " + MX.dayList(dup, 3) : "") : (now ? "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07" + (a === b ? "\u0E27\u0E31\u0E19\u0E19\u0E31\u0E49\u0E19" : "\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E31\u0E49\u0E19") + (plain ? "" : " (\u0E44\u0E21\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)")) + " \u2014 \u0E27\u0E31\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E04\u0E37\u0E2D " + dTh(L.date) + ": " + one([L]);
   }
   if (c && c.monthly) {
     const rd = T.cctv || c.readAt || c.checkedAt || c.updated;
@@ -784,15 +810,48 @@ function dayLines(stats, extra, liveInfo, today, a, b) {
   }
   return o;
 }
-var todayLines = (stats, extra, liveInfo, today) => dayLines(stats, extra, liveInfo, today, today, today);
+var todayLines = (stats, extra, liveInfo, today, view) => dayLines(stats, extra, liveInfo, today, today, today, view);
+function askedLines(stats, extra, liveInfo, today, R) {
+  const M = stats && stats.modules || {}, X = extra || {}, T = liveInfo && liveInfo.topics || {}, inc = X.incidentsDaily, lf = M.lostfound, g = M.gate, c = M.cctv, aw = X.anywheel, day = (s) => String(s || "").slice(0, 10), o = {}, a = R.from, to = R.to > today ? today : R.to;
+  const upTo = (rd, f) => {
+    const d = day(rd), b = d && d < to ? d : to;
+    return !d || b < a ? "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49" + (d ? " (\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E16\u0E36\u0E07 " + dTh(d) + ")" : "") : f(b) + (b < to ? " (\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E16\u0E36\u0E07 " + dTh(b) + ")" : "");
+  };
+  if (inc && inc.rows) o.incidents = upTo(T.incidents || inc.checkedAt, (b) => {
+    const D = inc.rows.filter((r) => r.date >= a && r.date <= b), by = {};
+    D.forEach((r) => {
+      by[r.type] = (by[r.type] || 0) + r.count;
+    });
+    return "\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38 " + n(sum(D, (r) => isAcc(r.type) ? r.count : 0)) + " \u0E04\u0E23\u0E31\u0E49\u0E07 \xB7 \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E17\u0E38\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17 " + n(sum(D, (r) => r.count)) + " \u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C" + (Object.keys(by).length ? " (" + Object.keys(by).map((k) => k + " " + n(by[k])).join(", ") + ")" : "") + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(sum(D, (r) => r.injured)) + " \u0E04\u0E19";
+  });
+  if (lf && lf.daily) o.lostfound = upTo(T.lostfound || lf.updated, (b) => {
+    const v = (k) => n(dayRows(lf.daily, a, b, (r) => r[k]));
+    return "\u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + v("lost") + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \xB7 \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + v("found") + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \xB7 \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + v("returnForms") + " \u0E09\u0E1A\u0E31\u0E1A";
+  });
+  if (g && g.daily && g.daily.length) {
+    const D = MX.inDays(g.daily, a, to), cr = MX.gateSum(D, "cars"), h = MX.gateSum(D, "helmet");
+    o.gate = D.length ? "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + carQ(D, " ") + " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(cr, "\u0E04\u0E31\u0E19") + " \xB7 \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(h, "\u0E23\u0E32\u0E22") + " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(h, "\u0E23\u0E32\u0E22") + " \xB7 \u0E08\u0E32\u0E01 " + n(cr.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49 \u2014 \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 " + dTh(g.daily[g.daily.length - 1].date);
+  }
+  if (c && c.monthly) {
+    const whole = a.slice(8) === "01" && (R.to === lastDay(R.to.slice(0, 7)) || R.to >= today);
+    o.cctv = upTo(T.cctv || c.readAt || c.checkedAt || c.updated, (b) => c.daily ? n(dayRows(c.daily, a, b, (r) => r.count)) + " \u0E04\u0E33\u0E02\u0E2D" : whole ? n(sum(c.monthly.filter((r) => r.month >= a.slice(0, 7) && r.month <= b.slice(0, 7)), (r) => r.count)) + " \u0E04\u0E33\u0E02\u0E2D" : "\u0E21\u0E35\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E22\u0E2D\u0E14\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19");
+  }
+  if (aw && aw.monthly && a.slice(8) === "01" && (R.to === lastDay(R.to.slice(0, 7)) || R.to >= today)) {
+    const rr = aw.monthly.filter((r) => r.month >= a.slice(0, 7) && r.month <= to.slice(0, 7));
+    o.anywheel = rr.length ? n(sum(rr, (r) => r.trips)) + " \u0E04\u0E23\u0E31\u0E49\u0E07, \u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07 " + n(Math.round(sum(rr, (r) => r.km))) + " \u0E01\u0E21. (\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 " + mTh(rr[0].month) + (rr.length > 1 ? " \u2013 " + mTh(rr[rr.length - 1].month) : "") + ")" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49 \u2014 \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 " + mTh(aw.monthly[aw.monthly.length - 1].month);
+  }
+  return o;
+}
 var GATE_SRC = "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E08\u0E49\u0E32\u0E2B\u0E19\u0E49\u0E32\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E1C\u0E48\u0E32\u0E19\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21 (\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E23\u0E16\u0E2D\u0E2D\u0E01) \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E08\u0E32\u0E01\u0E01\u0E25\u0E49\u0E2D\u0E07\u0E42\u0E14\u0E22\u0E15\u0E23\u0E07 \xB7 \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E23\u0E32\u0E22 \u0E23\u0E16\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E31\u0E19 \u0E08\u0E36\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30\u0E01\u0E32\u0E23\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01";
-var gateTxt = (rows, gates) => (MX.gateBy(rows, gates) || []).map((x) => "\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x.gate + ": \u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E23\u0E27\u0E21 " + carQ(MX.gateOnly(rows, gates, x.gate), " ") + " \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(x.h, "\u0E23\u0E32\u0E22") + ((z) => z.length ? " (\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E1B\u0E47\u0E19 0: " + z.join(", ") + ")" : "")([["\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C", x.c], ["\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C", x.m]].filter((q) => q[1].zero).map((q) => q[0] + " " + q[1].zero + " \u0E43\u0E19 " + q[1].days + " \u0E27\u0E31\u0E19"))).join(" \xB7 ");
+var sentence = (name, c, unit, plain) => plain ? MX.cmpSentence(name, { ...c, sub: null }, unit).replace(" \xB7 \u0E02\u0E49\u0E2D\u0E08\u0E33\u0E01\u0E31\u0E14: ", " \xB7 \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38: ") : MX.cmpSentence(name, c, unit);
+var gateTxt = (rows, gates, plain) => (MX.gateBy(rows, gates) || []).map((x) => "\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x.gate + ": \u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E23\u0E27\u0E21 " + carQ(MX.gateOnly(rows, gates, x.gate), " ") + " \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(x.h, "\u0E23\u0E32\u0E22") + ((z) => z.length && !plain ? " (\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E1B\u0E47\u0E19 0: " + z.join(", ") + ")" : "")([["\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C", x.c], ["\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C", x.m]].filter((q) => q[1].zero).map((q) => q[0] + " " + q[1].zero + " \u0E43\u0E19 " + q[1].days + " \u0E27\u0E31\u0E19"))).join(" \xB7 ");
 function dayRange(ctx, today) {
   const a = ctx && ctx.dayFrom, b = ctx && ctx.dayTo;
   if (!isDay(a) || !isDay(b) || a > b || b > today || a === b && a === today) return null;
   return { from: a, to: b, label: MX.rangeTh(a, b) };
 }
-function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
+function buildFacts(stats, extra, ctx, nowMs, question, liveInfo, view) {
+  const plain = !!view && view.health !== true;
   const M = stats && stats.modules || {}, X = extra || {}, L = [], src = {};
   const today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), curM = today.slice(0, 7);
   const DR = dayRange(ctx, today), from = !DR && ctx && isMonth(ctx.from) ? ctx.from : null, to = !DR && ctx && isMonth(ctx.to) ? ctx.to : null;
@@ -804,15 +863,16 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     L.push("[" + topic + " | " + period + (asOf ? " | \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E13 " + asOf : "") + "] " + text);
   };
   const part = (m) => m === curM ? " (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E40\u0E14\u0E37\u0E2D\u0E19)" : "";
-  const CMP = comparers(stats, extra, LI, today), RM = (m) => ({ from: m + "-01", to: m === curM ? today : lastDay(m), n: 1 }), say = (name, c2, unit) => !c2 || c2.state === "none" && (c2.code === "nodata" || c2.code === "notyet") ? "" : " \xB7 " + MX.cmpSentence(name, c2, unit), TL = todayLines(stats, extra, LI, today), DL = DR ? dayLines(stats, extra, LI, today, DR.from, DR.to) : {}, viewing = (topic, k, asOf) => {
+  const CMP = comparers(stats, extra, LI, today), RM = (m) => ({ from: m + "-01", to: m === curM ? today : lastDay(m), n: 1 }), say = (name, c2, unit) => !c2 || c2.state === "none" && (plain || c2.code === "nodata" || c2.code === "notyet") ? "" : " \xB7 " + sentence(name, c2, unit, plain), TL = todayLines(stats, extra, LI, today, view), DL = DR ? dayLines(stats, extra, LI, today, DR.from, DR.to, view) : {}, viewing = (topic, k, asOf) => {
     if (DL[k]) add(topic, "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 " + DR.label, DL[k], asOf);
   }, wantCmp = (m) => m >= prevMonth(curM) || inR(m) || [TH, THF].some((L2) => String(question || "").includes(L2[+m.slice(5, 7) - 1]));
   const span = from && to ? +to.slice(0, 4) * 12 + +to.slice(5, 7) - (+from.slice(0, 4) * 12 + +from.slice(5, 7)) + 1 : 0, RV = span > 1 ? { from: from + "-01", to: to >= curM ? today : lastDay(to), n: ctx.period === "year" ? 12 : span } : null;
   L.push("\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 (\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22) \u0E04\u0E37\u0E2D " + dTh(today) + " \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49 = " + THF[+curM.slice(5, 7) - 1] + " " + (+curM.slice(0, 4) + 543) + " \xB7 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19 = " + mTh(prevMonth(curM)) + " \xB7 \u0E1B\u0E35\u0E19\u0E35\u0E49 = \u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + (+today.slice(0, 4) + 543) + (ctx && ctx.period === "today" ? " \xB7 \u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 \u201C\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49\u201D \u0E1A\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A (\u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E0A\u0E48\u0E27\u0E07 \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E40\u0E1B\u0E47\u0E19\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49)" : rLabel || DR ? " \xB7 \u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39\u0E1A\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A: " + (DR ? DR.label : rLabel) + " (\u0E16\u0E49\u0E32\u0E04\u0E33\u0E16\u0E32\u0E21\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E0A\u0E48\u0E27\u0E07 \u0E43\u0E2B\u0E49\u0E15\u0E2D\u0E1A\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49 \u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E43\u0E19\u0E04\u0E33\u0E15\u0E2D\u0E1A)" : ""));
   L.push("\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E38\u0E01\u0E15\u0E31\u0E27\u0E40\u0E1B\u0E47\u0E19\u0E22\u0E2D\u0E14\u0E15\u0E32\u0E21\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 \xB7 \u0E1C\u0E25\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E43\u0E0A\u0E49\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E08\u0E1A\u0E41\u0E25\u0E49\u0E27 \u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19\u0E17\u0E31\u0E49\u0E07\u0E2A\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07 (\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E27\u0E07\u0E40\u0E25\u0E47\u0E1A) \u0E08\u0E36\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E31\u0E1A\u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19");
+  if (plain) L.push("\u0E16\u0E49\u0E32\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E16\u0E32\u0E21\u0E1C\u0E25\u0E40\u0E1B\u0E23\u0E35\u0E22\u0E1A\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1B\u0E23\u0E30\u0E42\u0E22\u0E04 \u201C\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19/\u0E25\u0E14\u0E25\u0E07\u201D \u0E43\u0E19\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07 \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E22\u0E2D\u0E14\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E0A\u0E48\u0E27\u0E07\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48 \u0E41\u0E25\u0E49\u0E27\u0E15\u0E2D\u0E1A\u0E27\u0E48\u0E32 \u201C\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E25\u0E40\u0E1B\u0E23\u0E35\u0E22\u0E1A\u0E40\u0E17\u0E35\u0E22\u0E1A\u201D \u0E42\u0E14\u0E22\u0E44\u0E21\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E2D\u0E18\u0E34\u0E1A\u0E32\u0E22\u0E2A\u0E32\u0E40\u0E2B\u0E15\u0E38");
   L.push("\u0E1B\u0E35\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19: \u0E23\u0E30\u0E1A\u0E1A\u0E21\u0E35\u0E1C\u0E25\u0E23\u0E27\u0E21\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E41\u0E25\u0E30\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19\u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E25\u0E23\u0E27\u0E21\u0E15\u0E32\u0E21\u0E1B\u0E35\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32\u0E17\u0E35\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E41\u0E25\u0E49\u0E27 (\u0E22\u0E01\u0E40\u0E27\u0E49\u0E19\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38\u0E27\u0E48\u0E32 \u201C\u0E1B\u0E35\u0E01\u0E32\u0E23\u0E28\u0E36\u0E01\u0E29\u0E32\u201D \u0E44\u0E27\u0E49\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19)");
   const errK = Object.keys(LI.errors || {}).filter((k) => ({ incidents: 1, lostfound: 1, lostfoundYear: 1, gate: 1, cctv: 1 })[k] && use.has(k === "lostfoundYear" ? "lostfound" : k));
-  if (errK.length) L.push("\u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25: \u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A " + errK.map((k) => ({ incidents: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C", lostfound: "Lost & Found \u0E23\u0E32\u0E22\u0E27\u0E31\u0E19", lostfoundYear: "Lost & Found \u0E23\u0E32\u0E22\u0E1B\u0E35", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32/\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV" })[k] + " (" + why(LI.errors[k]) + ")" + (LI.stale && LI.stale[k] ? " \u2014 \u0E43\u0E0A\u0E49\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E40\u0E21\u0E37\u0E48\u0E2D " + dTh(LI.stale[k].at) : " \u2014 \u0E43\u0E0A\u0E49\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B")).join(", ") + " \u2014 \u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E19\u0E31\u0E49\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E2D\u0E07\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49 \u0E15\u0E49\u0E2D\u0E07\u0E1A\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E15\u0E32\u0E21\u0E19\u0E31\u0E49\u0E19");
+  if (errK.length && !plain) L.push("\u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25: \u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A " + errK.map((k) => ({ incidents: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C", lostfound: "Lost & Found \u0E23\u0E32\u0E22\u0E27\u0E31\u0E19", lostfoundYear: "Lost & Found \u0E23\u0E32\u0E22\u0E1B\u0E35", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32/\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV" })[k] + " (" + why(LI.errors[k]) + ")" + (LI.stale && LI.stale[k] ? " \u2014 \u0E43\u0E0A\u0E49\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E40\u0E21\u0E37\u0E48\u0E2D " + dTh(LI.stale[k].at) : " \u2014 \u0E43\u0E0A\u0E49\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B")).join(", ") + " \u2014 \u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E19\u0E31\u0E49\u0E19\u0E40\u0E1B\u0E47\u0E19\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E1C\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E2D\u0E07\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49 \u0E15\u0E49\u0E2D\u0E07\u0E1A\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E15\u0E32\u0E21\u0E19\u0E31\u0E49\u0E19");
   const inc = M.incidents, incD = X.incidentsDaily;
   if (inc && inc.monthly && use.has("incidents")) {
     const incRead = LI.topics && LI.topics.incidents ? LI.topics.incidents : incD && incD.complete === true ? incD.checkedAt : "", asOf = dTh(incRead || inc.updated);
@@ -851,7 +911,7 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
         byT[r.type] = (byT[r.type] || 0) + r.count;
       });
       add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), TL.incidents + (Object.keys(byT).length ? " \xB7 \u0E41\u0E22\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17: " + Object.keys(byT).map((k) => k + " " + n(byT[k])).join(", ") : "") + " \xB7 \u0E1C\u0E39\u0E49\u0E1A\u0E32\u0E14\u0E40\u0E08\u0E47\u0E1A/\u0E1C\u0E39\u0E49\u0E1B\u0E48\u0E27\u0E22 " + n(sum(d, (r) => r.injured)) + " \u0E04\u0E19 (\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E2D\u0E32\u0E08\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E22\u0E49\u0E2D\u0E19\u0E2B\u0E25\u0E31\u0E07)", dTh(incRead || incD.checkedAt));
-    } else add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u2014 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E43\u0E19\u0E23\u0E30\u0E1A\u0E1A\u0E04\u0E37\u0E2D\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48 " + (incD ? dTh(incD.lastEntry) : "\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A"), asOf);
+    } else add("\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), (plain ? "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49") + " \u2014 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E43\u0E19\u0E23\u0E30\u0E1A\u0E1A\u0E04\u0E37\u0E2D\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48 " + (incD ? dTh(incD.lastEntry) : "\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A"), asOf);
   }
   const lf = M.lostfound, lfs = X.lostfoundStatus;
   if (lf && lf.monthly && use.has("lostfound")) {
@@ -871,22 +931,22 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     const lfy = [...new Set(lf.monthly.map((r) => r.month.slice(0, 4)))];
     if (lfy.length > 1) lfy.forEach((y) => {
       const be = String(+y + 543), yy = (lf.years || []).filter((x) => x.year === be)[0];
-      add("Lost & Found", "\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + be + " \u0E40\u0E17\u0E48\u0E32\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", lfLine(lf.monthly.filter((r) => r.month.slice(0, 4) === y)) + (yy && yy.source !== "tab" ? " \u2014 \u0E1B\u0E35\u0E19\u0E35\u0E49" + (yy.tab === "empty" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E27\u0E48\u0E32\u0E07" : yy.tab === "year" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E21\u0E35\u0E41\u0E15\u0E48\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E02\u0E2D\u0E07\u0E1B\u0E35\u0E2D\u0E37\u0E48\u0E19" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35") + " \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E08\u0E32\u0E01 LF_New \u0E44\u0E21\u0E48\u0E23\u0E27\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E32\u0E01\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E40\u0E14\u0E34\u0E21" : yy && yy.added ? " \u2014 \u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 " + n(yy.added) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19 LF_New \u0E19\u0E31\u0E1A\u0E23\u0E27\u0E21\u0E43\u0E2B\u0E49\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A\u0E0B\u0E49\u0E33" : ""), asOf);
+      add("Lost & Found", "\u0E1B\u0E35\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19 \u0E1E.\u0E28. " + be + " \u0E40\u0E17\u0E48\u0E32\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", lfLine(lf.monthly.filter((r) => r.month.slice(0, 4) === y)) + (plain ? yy && yy.source !== "tab" ? " \u2014 \u0E19\u0E31\u0E1A\u0E08\u0E32\u0E01\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19 (LF_New)" : "" : yy && yy.source !== "tab" ? " \u2014 \u0E1B\u0E35\u0E19\u0E35\u0E49" + (yy.tab === "empty" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E27\u0E48\u0E32\u0E07" : yy.tab === "year" ? "\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E21\u0E35\u0E41\u0E15\u0E48\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E02\u0E2D\u0E07\u0E1B\u0E35\u0E2D\u0E37\u0E48\u0E19" : "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35") + " \u0E08\u0E36\u0E07\u0E19\u0E31\u0E1A\u0E08\u0E32\u0E01 LF_New \u0E44\u0E21\u0E48\u0E23\u0E27\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E32\u0E01\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E40\u0E14\u0E34\u0E21" : yy && yy.added ? " \u2014 \u0E41\u0E17\u0E47\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E35\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 " + n(yy.added) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19 LF_New \u0E19\u0E31\u0E1A\u0E23\u0E27\u0E21\u0E43\u0E2B\u0E49\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A\u0E0B\u0E49\u0E33" : ""), asOf);
     });
     add("Lost & Found", "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (" + mTh(lf.monthly[0].month) + " \u2013 " + mTh(lf.monthly[lf.monthly.length - 1].month) + ")", "\u0E23\u0E27\u0E21 " + n(lf.total) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u2014 \u0E41\u0E08\u0E49\u0E07\u0E02\u0E2D\u0E07\u0E2B\u0E32\u0E22 " + n(lf.byType["\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22"]) + ", \u0E40\u0E01\u0E47\u0E1A\u0E02\u0E2D\u0E07\u0E44\u0E14\u0E49 " + n(lf.byType["\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07"]) + ", \u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19 " + n(lf.byType["\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19"]) + " \u0E09\u0E1A\u0E31\u0E1A \xB7 \u0E2A\u0E16\u0E32\u0E19\u0E30 \u201C\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u201D " + n(lf.returned) + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 (\u0E41\u0E1A\u0E1A\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19\u0E01\u0E31\u0E1A\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E23\u0E31\u0E1A\u0E04\u0E37\u0E19\u0E41\u0E25\u0E49\u0E27\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E19\u0E25\u0E30\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02)", asOf);
     const lq = lf.quality || {}, qT = [lq.dupRefs ? "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E0B\u0E49\u0E33 " + n(lq.dupRefs) + " \u0E40\u0E25\u0E02 \u0E19\u0E31\u0E1A\u0E40\u0E25\u0E02\u0E25\u0E30 1 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E41\u0E25\u0E49\u0E27" : "", lq.openN ? "\u0E40\u0E25\u0E02\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E19\u0E41\u0E15\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19\u0E41\u0E25\u0E30\u0E22\u0E31\u0E07\u0E15\u0E31\u0E14\u0E2A\u0E34\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 " + n(lq.openN) + " \u0E40\u0E25\u0E02 \u0E23\u0E2D\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19" : "", lq.badRef ? "\u0E40\u0E25\u0E02\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E43\u0E0A\u0E49\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 " + n(lq.badRef) + " \u0E41\u0E16\u0E27 \u0E19\u0E31\u0E1A\u0E41\u0E22\u0E01\u0E41\u0E16\u0E27" : ""].filter(Boolean);
-    if (qT.length) add("Lost & Found", "\u0E04\u0E38\u0E13\u0E20\u0E32\u0E1E\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", qT.join(" \xB7 "), asOf);
+    if (qT.length && !plain) add("Lost & Found", "\u0E04\u0E38\u0E13\u0E20\u0E32\u0E1E\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25", qT.join(" \xB7 "), asOf);
   }
   const g = M.gate;
   if (g && g.monthly && use.has("gate")) {
     src.gate = "\u0E41\u0E1A\u0E1A\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E08\u0E33\u0E19\u0E27\u0E19\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22 (\u0E40\u0E08\u0E49\u0E32\u0E2B\u0E19\u0E49\u0E32\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01)";
     const last = g.daily[g.daily.length - 1], asOf = dTh(last.date), GT = "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22";
     const gLine = (rows) => {
-      const a = MX.gateSum(rows, "cars"), h = MX.gateSum(rows, "helmet"), same = a.days === h.days, sc = MX.scopeTxt(rows, g.gates), dn = (S) => same || !S.days ? "" : " \u0E08\u0E32\u0E01 " + n(S.days) + " \u0E27\u0E31\u0E19";
+      const a = MX.gateSum(rows, "cars"), h = MX.gateSum(rows, "helmet"), same = a.days === h.days, sc = plain ? "" : MX.scopeTxt(rows, g.gates), dn = (S) => same || !S.days ? "" : " \u0E08\u0E32\u0E01 " + n(S.days) + " \u0E27\u0E31\u0E19";
       return "\u0E22\u0E2D\u0E14\u0E2A\u0E30\u0E2A\u0E21: \u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E23\u0E27\u0E21 " + qty(a, "\u0E04\u0E31\u0E19") + " (\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "c"), "\u0E04\u0E31\u0E19") + ", \u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + qty(MX.gateSum(rows, "m"), "\u0E04\u0E31\u0E19") + "), \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22 " + qty(h, "\u0E23\u0E32\u0E22") + " \xB7 \u0E04\u0E48\u0E32\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22\u0E15\u0E48\u0E2D\u0E27\u0E31\u0E19" + (same ? "\u0E08\u0E32\u0E01 " + n(a.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : "\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25") + ": \u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + avgQ(a, "\u0E04\u0E31\u0E19") + dn(a) + ", \u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + avgQ(h, "\u0E23\u0E32\u0E22") + dn(h) + (sc ? " \xB7 " + sc : "");
     };
     const gCmp = (R) => say("\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32", CMP.gate(R, "cars"), "\u0E04\u0E31\u0E19/\u0E27\u0E31\u0E19") + say("\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", CMP.gate(R, "helmet"), "\u0E23\u0E32\u0E22/\u0E27\u0E31\u0E19"), inM = (m) => g.daily.filter((r) => r.date.slice(0, 7) === m);
-    add(GT, "\u0E17\u0E35\u0E48\u0E21\u0E32\u0E41\u0E25\u0E30\u0E02\u0E2D\u0E1A\u0E40\u0E02\u0E15", GATE_SRC + (g.gates ? " \xB7 \u0E1B\u0E23\u0E30\u0E15\u0E39\u0E17\u0E35\u0E48\u0E21\u0E35\u0E0A\u0E48\u0E2D\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01: " + g.gates.join(", ") + " (\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E2D\u0E37\u0E48\u0E19\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)" : "") + " \xB7 \u0E04\u0E48\u0E32 0 \u0E04\u0E07\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E19\u0E31\u0E1A", asOf);
+    add(GT, "\u0E17\u0E35\u0E48\u0E21\u0E32\u0E41\u0E25\u0E30\u0E02\u0E2D\u0E1A\u0E40\u0E02\u0E15", GATE_SRC + (g.gates ? " \xB7 \u0E1B\u0E23\u0E30\u0E15\u0E39\u0E17\u0E35\u0E48\u0E21\u0E35\u0E0A\u0E48\u0E2D\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01: " + g.gates.join(", ") + " (\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E2D\u0E37\u0E48\u0E19\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)" : "") + (plain ? "" : " \xB7 \u0E04\u0E48\u0E32 0 \u0E04\u0E07\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E19\u0E31\u0E1A"), asOf);
     g.monthly.forEach((r) => {
       const rows = inM(r.month);
       if (rows.length) add(GT, mTh(r.month) + part(r.month), gLine(rows) + (wantCmp(r.month) ? gCmp(RM(r.month)) : ""), asOf);
@@ -896,13 +956,13 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
       if (rows.length) add(GT, "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E14\u0E39 " + rLabel, gLine(rows) + gCmp(RV), asOf);
     }
     if (/ประตู|gate/i.test(question || "")) g.monthly.map((r) => r.month).slice(-6).forEach((m) => {
-      const t = MX.hasGates(inM(m)) ? gateTxt(inM(m), g.gates) : "";
+      const t = MX.hasGates(inM(m)) ? gateTxt(inM(m), g.gates, plain) : "";
       if (t) add(GT, "\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39 " + mTh(m) + part(m), t, asOf);
     });
     if (/ประตู|gate/i.test(question || "") && g.gates) {
       const m = last.date.slice(0, 7), per = [["cars", "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32", "\u0E04\u0E31\u0E19/\u0E27\u0E31\u0E19"], ["helmet", "\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", "\u0E23\u0E32\u0E22/\u0E27\u0E31\u0E19"]].flatMap(([k, nm, u]) => g.gates.map((x) => {
         const c2 = CMP.gate(RM(m), k, x);
-        return c2 && c2.code !== "nodata" && c2.code !== "nogate" ? MX.cmpSentence("\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x + " " + nm, c2, u) : "";
+        return c2 && c2.code !== "nodata" && c2.code !== "nogate" && (!plain || c2.state !== "none") ? sentence("\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x + " " + nm, c2, u, plain) : "";
       })).filter(Boolean);
       if (per.length) add(GT, "\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39 " + mTh(m) + part(m), per.join(" | "), asOf);
     }
@@ -910,12 +970,13 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     if (last.date >= curM + "-01" || rdG >= curM + "-02") {
       for (let x = curM + "-01"; x < rdG && x < today; x = addDay(x, 1)) if (!g.daily.some((r) => r.date === x)) miss.push(x);
     }
-    if (miss.length) add(GT, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49", miss.map(dTh).join(", ") + " \u2014 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0", asOf);
+    if (miss.length && !plain) add(GT, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49", miss.map(dTh).join(", ") + " \u2014 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E41\u0E16\u0E27\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0", asOf);
+    if (plain) add(GT, "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14", "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E16\u0E36\u0E07 " + dTh(last.date), asOf);
     const PD = MX.pending(g, prevMonth(curM) + "-01", today), WAIT = "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E23\u0E2D\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19 (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E16\u0E36\u0E07\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49)", carsOf = (r) => qty(MX.gateSum([r], "cars"), "\u0E04\u0E31\u0E19"), gz = [...new Set(PD.zero.map((x) => x.gate))];
-    if (PD.dup.length) add(GT, WAIT, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E0B\u0E49\u0E33: " + PD.dup.map((x) => dTh(x.date) + (x.rows.length ? " \u0E21\u0E35 " + n(x.rows.length) + " \u0E41\u0E16\u0E27 (" + x.rows.map((r) => "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + carsOf(r) + (r.used ? " \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E19\u0E35\u0E49" : "")).join(" / ") + ")" : " \u0E21\u0E35\u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 1 \u0E41\u0E16\u0E27") + (x.cars.length || x.helmet.length ? "" : " \u0E04\u0E48\u0E32\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19\u0E17\u0E38\u0E01\u0E41\u0E16\u0E27")).join(", ") + " \u2014 \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E2B\u0E25\u0E31\u0E07\u0E2A\u0E38\u0E14 \u0E44\u0E21\u0E48\u0E1A\u0E27\u0E01\u0E0B\u0E49\u0E33 \u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E23\u0E27\u0E21\u0E27\u0E31\u0E19\u0E0B\u0E36\u0E48\u0E07\u0E41\u0E16\u0E27\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21", asOf);
-    if (gz.length) add(GT, WAIT, "\u0E04\u0E48\u0E32 0 \u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E19\u0E31\u0E1A: " + gz.map((x) => "\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x + " " + PD.zero.filter((z) => z.gate === x).map((z) => z.kind + " " + n(z.days.length) + " \u0E27\u0E31\u0E19").join(" ")).join(", ") + " \u2014 \u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19 0 \u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01", asOf);
+    if (PD.dup.length && !plain) add(GT, WAIT, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E0B\u0E49\u0E33: " + PD.dup.map((x) => dTh(x.date) + (x.rows.length ? " \u0E21\u0E35 " + n(x.rows.length) + " \u0E41\u0E16\u0E27 (" + x.rows.map((r) => "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + carsOf(r) + (r.used ? " \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E19\u0E35\u0E49" : "")).join(" / ") + ")" : " \u0E21\u0E35\u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 1 \u0E41\u0E16\u0E27") + (x.cars.length || x.helmet.length ? "" : " \u0E04\u0E48\u0E32\u0E40\u0E17\u0E48\u0E32\u0E01\u0E31\u0E19\u0E17\u0E38\u0E01\u0E41\u0E16\u0E27")).join(", ") + " \u2014 \u0E43\u0E0A\u0E49\u0E41\u0E16\u0E27\u0E2B\u0E25\u0E31\u0E07\u0E2A\u0E38\u0E14 \u0E44\u0E21\u0E48\u0E1A\u0E27\u0E01\u0E0B\u0E49\u0E33 \u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E23\u0E27\u0E21\u0E27\u0E31\u0E19\u0E0B\u0E36\u0E48\u0E07\u0E41\u0E16\u0E27\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21", asOf);
+    if (gz.length && !plain) add(GT, WAIT, "\u0E04\u0E48\u0E32 0 \u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E16\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E19\u0E31\u0E1A: " + gz.map((x) => "\u0E1B\u0E23\u0E30\u0E15\u0E39 " + x + " " + PD.zero.filter((z) => z.gate === x).map((z) => z.kind + " " + n(z.days.length) + " \u0E27\u0E31\u0E19").join(" ")).join(", ") + " \u2014 \u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19 0 \u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01", asOf);
     const odd = PD.odd.slice(-6);
-    if (odd.length) add(GT, "\u0E04\u0E48\u0E32\u0E17\u0E35\u0E48\u0E23\u0E2D\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A (\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A\u0E2A\u0E32\u0E40\u0E2B\u0E15\u0E38 \u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E15\u0E31\u0E14\u0E2D\u0E2D\u0E01)", odd.map((o) => dTh(o.date) + (o.gate ? " \u0E1B\u0E23\u0E30\u0E15\u0E39 " + o.gate : "") + " \u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + (o.m == null ? "\u0E27\u0E48\u0E32\u0E07" : n(o.m) + " \u0E04\u0E31\u0E19") + " \u0E41\u0E15\u0E48\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + n(o.h) + " \u0E23\u0E32\u0E22").join(" \xB7 "), asOf);
+    if (odd.length && !plain) add(GT, "\u0E04\u0E48\u0E32\u0E17\u0E35\u0E48\u0E23\u0E2D\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A (\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A\u0E2A\u0E32\u0E40\u0E2B\u0E15\u0E38 \u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E15\u0E31\u0E14\u0E2D\u0E2D\u0E01)", odd.map((o) => dTh(o.date) + (o.gate ? " \u0E1B\u0E23\u0E30\u0E15\u0E39 " + o.gate : "") + " \u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E23\u0E16\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19\u0E22\u0E19\u0E15\u0E4C " + (o.m == null ? "\u0E27\u0E48\u0E32\u0E07" : n(o.m) + " \u0E04\u0E31\u0E19") + " \u0E41\u0E15\u0E48\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + n(o.h) + " \u0E23\u0E32\u0E22").join(" \xB7 "), asOf);
     add(GT, "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), TL.gate, asOf);
     viewing(GT, "gate", asOf);
   }
@@ -982,11 +1043,19 @@ function buildFacts(stats, extra, ctx, nowMs, question, liveInfo) {
     if (!use.has(x[0]) || !x[1] || !x[1].length || x[1].some((r) => r.month === curM)) return;
     add(x[2], "\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49 " + mTh(curM), "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E19\u0E35\u0E49" + (x[4] ? "\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07" : "\u0E43\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B") + " \u2014 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E21\u0E35\u0E04\u0E37\u0E2D " + mTh(x[1][x[1].length - 1].month), dTh(x[3]));
   });
+  const asked = question == null ? [] : rangesOfQuestion(question, nowMs).filter((r) => r.from <= today && !(r.from.slice(0, 7) === r.to.slice(0, 7) && r.from.slice(8) === "01" && (r.to === lastDay(r.to.slice(0, 7)) || r.to === today)) && !(r.from === today && r.to === today)).slice(0, 3), AN = { incidents: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u0E41\u0E25\u0E30\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", lostfound: "Lost & Found", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E21\u0E2B\u0E32\u0E27\u0E34\u0E17\u0E22\u0E32\u0E25\u0E31\u0E22\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", anywheel: "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel" };
+  asked.forEach((r) => {
+    const o = askedLines(stats, extra, LI, today, r);
+    Object.keys(AN).forEach((k) => {
+      if (o[k] && use.has(k)) add(AN[k], "\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E16\u0E32\u0E21 " + r.label, o[k], "");
+    });
+  });
+  if (asked.length) L.push("\u0E16\u0E49\u0E32\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E21\u0E35\u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14 \u201C\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E16\u0E32\u0E21\u201D \u0E43\u0E2B\u0E49\u0E43\u0E0A\u0E49\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E08\u0E32\u0E01\u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14\u0E19\u0E31\u0E49\u0E19\u0E15\u0E2D\u0E1A\u0E0A\u0E48\u0E27\u0E07\u0E14\u0E31\u0E07\u0E01\u0E25\u0E48\u0E32\u0E27 \u0E41\u0E25\u0E30\u0E40\u0E02\u0E35\u0E22\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38");
   const others = Object.keys(TOPICS).filter((k) => !use.has(k));
   if (others.length) L.push("\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E2D\u0E37\u0E48\u0E19\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E41\u0E19\u0E1A\u0E21\u0E32\u0E43\u0E19\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49 \u2014 \u0E16\u0E49\u0E32\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E16\u0E32\u0E21\u0E16\u0E36\u0E07 \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E16\u0E32\u0E21\u0E40\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E19\u0E31\u0E49\u0E19\u0E42\u0E14\u0E22\u0E15\u0E23\u0E07\u0E44\u0E14\u0E49): " + others.map((k) => ({ incidents: "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C/\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38", lostfound: "Lost & Found", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", anywheel: "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel", tram: "\u0E23\u0E16\u0E23\u0E32\u0E07", guard: "\u0E04\u0E27\u0E32\u0E21\u0E1E\u0E36\u0E07\u0E1E\u0E2D\u0E43\u0E08 \u0E23\u0E1B\u0E20.", vehicle: "\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30", ops: "\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14/\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30\u0E02\u0E2D\u0E07\u0E07\u0E32\u0E19/\u0E2D\u0E38\u0E1B\u0E01\u0E23\u0E13\u0E4C\u0E14\u0E31\u0E1A\u0E40\u0E1E\u0E25\u0E34\u0E07", ruenthai: "\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22" })[k]).join(", "));
   L.push("\u0E40\u0E21\u0E19\u0E39\u0E43\u0E19\u0E40\u0E27\u0E47\u0E1A\u0E19\u0E35\u0E49\u0E17\u0E35\u0E48\u0E41\u0E19\u0E30\u0E19\u0E33\u0E44\u0E14\u0E49 (\u0E40\u0E02\u0E35\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19 #\u0E23\u0E2B\u0E31\u0E2A \u0E40\u0E0A\u0E48\u0E19 #traffic \u0E2B\u0E19\u0E49\u0E32\u0E40\u0E27\u0E47\u0E1A\u0E08\u0E30\u0E17\u0E33\u0E40\u0E1B\u0E47\u0E19\u0E25\u0E34\u0E07\u0E01\u0E4C\u0E43\u0E2B\u0E49): " + NAV_HINTS.map((h) => h[0] + " #" + h[1]).join(" \xB7 "));
   const trend = use.has("gate") && g && g.daily && g.monthly ? gateTrends(CMP, RM, g, RV) : null;
-  return { text: L.join("\n"), trend, gateNote: trend ? gateNote(CMP, RM, g, question || "", { prev: prevMonth(curM), m: span === 1 ? from : "", R: RV, label: rLabel, day: ctx && ctx.period === "today", today: TL.gate, todayTh: dTh(today), view: DL.gate, viewTh: DR && DR.label }) : "", sources: Object.keys(src).map((k) => src[k]), topics: Object.keys(src), live: Object.keys(src).filter((k) => LI.topics && LI.topics[k]), snapshot: Object.keys(src).filter((k) => !(LI.topics && LI.topics[k])).map((k) => src[k]).concat(src.vehicle && LI.topics && LI.topics.vehicle ? ["\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 (\u0E1A\u0E38\u0E04\u0E25\u0E32\u0E01\u0E23 \u0E41\u0E25\u0E30\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32\u2013\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C)"] : []), asOf: asOfSeen.length ? asOfSeen.slice(0, 4).join(" \xB7 ") : dTh(String(X.generatedAt || stats && stats.generatedAt || "").slice(0, 16).replace("T", " ")) };
+  return { text: L.join("\n"), trend, gateNote: trend ? gateNote(CMP, RM, g, question || "", { plain, prev: prevMonth(curM), m: span === 1 ? from : "", R: RV, label: rLabel, day: ctx && ctx.period === "today", today: TL.gate, todayTh: dTh(today), view: DL.gate, viewTh: DR && DR.label }) : "", sources: Object.keys(src).map((k) => src[k]), topics: Object.keys(src), live: Object.keys(src).filter((k) => LI.topics && LI.topics[k]), snapshot: Object.keys(src).filter((k) => !(LI.topics && LI.topics[k])).map((k) => src[k]).concat(src.vehicle && LI.topics && LI.topics.vehicle ? ["\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30 (\u0E1A\u0E38\u0E04\u0E25\u0E32\u0E01\u0E23 \u0E41\u0E25\u0E30\u0E19\u0E31\u0E01\u0E28\u0E36\u0E01\u0E29\u0E32\u2013\u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C)"] : []), asOf: asOfSeen.length ? asOfSeen.slice(0, 4).join(" \xB7 ") : dTh(String(X.generatedAt || stats && stats.generatedAt || "").slice(0, 16).replace("T", " ")) };
 }
 function gateTrends(CMP, RM, g, RV) {
   const out = [], put = (kind, gates, c) => {
@@ -1004,8 +1073,9 @@ function gateTrends(CMP, RM, g, RV) {
 }
 function gateNote(CMP, RM, g, q, V) {
   const has = g.monthly.map((r) => r.month), s = q.replace(/\s+/g, ""), nm = has.filter((x) => [TH, THF].some((L) => s.includes(L[+x.slice(5, 7) - 1]))).pop(), pv = /(?<!เทียบ|กับ|กว่า|จาก)เดือน(?:ก่อน|ที่แล้ว|ที่ผ่านมา)/.test(s) ? V.prev : "", cur = /เดือนนี้/.test(s);
-  if (V.today && !nm && !pv && !cur && (V.day || /วันนี้/.test(s))) return "\u2022 \u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + V.todayTh + ": " + V.today + "\n\u2022 \u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E40\u0E14\u0E35\u0E22\u0E27\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E49\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\n\u0E14\u0E39\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E44\u0E14\u0E49\u0E17\u0E35\u0E48 #gate";
-  if (V.view && !nm && !pv && !cur) return "\u2022 " + V.viewTh + ": " + V.view + "\n\u2022 \u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E14\u0E39\u0E19\u0E35\u0E49\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E49\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\n\u0E14\u0E39\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E44\u0E14\u0E49\u0E17\u0E35\u0E48 #gate";
+  const noCmp = "\n\u2022 \u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E25\u0E40\u0E1B\u0E23\u0E35\u0E22\u0E1A\u0E40\u0E17\u0E35\u0E22\u0E1A";
+  if (V.today && !nm && !pv && !cur && (V.day || /วันนี้/.test(s))) return "\u2022 \u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + V.todayTh + ": " + V.today + (V.plain ? noCmp : "\n\u2022 \u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E27\u0E31\u0E19\u0E40\u0E14\u0E35\u0E22\u0E27\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E49\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21") + "\n\u0E14\u0E39\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E44\u0E14\u0E49\u0E17\u0E35\u0E48 #gate";
+  if (V.view && !nm && !pv && !cur) return "\u2022 " + V.viewTh + ": " + V.view + (V.plain ? noCmp : "\n\u2022 \u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E14\u0E39\u0E19\u0E35\u0E49\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E49\u0E2A\u0E23\u0E38\u0E1B\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21") + "\n\u0E14\u0E39\u0E23\u0E32\u0E22\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E44\u0E14\u0E49\u0E17\u0E35\u0E48 #gate";
   const pick2 = [nm, pv, cur ? "" : V.m].filter((x) => x && has.includes(x))[0], many = !pick2 && !cur && V.R, m = pick2 || g.daily[g.daily.length - 1].date.slice(0, 7), R = many || RM(m), nmR = many ? V.label : mTh(m);
   const rows = g.daily.filter((r) => r.date >= R.from && r.date <= R.to), only = /หมวก/.test(q) === /รถเข้า|รถยนต์|จักรยานยนต์|จยย/.test(q) ? "" : /หมวก/.test(q) ? "helmet" : "cars", out = [];
   const names = [...new Set(gatesIn(q.replace(/ประตู\s*ที่\s*/g, "\u0E1B\u0E23\u0E30\u0E15\u0E39 ")))], by = MX.hasGates(rows), asked = by ? names.filter((x) => g.gates.includes(x)) : [];
@@ -1013,7 +1083,7 @@ function gateNote(CMP, RM, g, q, V) {
     if (only && only !== k) continue;
     const line = (who, L, c) => {
       const S = MX.gateSum(L, k);
-      out.push("\u2022 " + nm2 + who + " " + nmR + (S.days ? " \u0E23\u0E27\u0E21 " + (who && k === "cars" ? carQ(L, " ") : n(S.total) + " " + u) + " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(S, u) + " \u0E08\u0E32\u0E01 " + n(S.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : " \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 (\u0E0A\u0E48\u0E2D\u0E07\u0E27\u0E48\u0E32\u0E07\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)") + (c && c.code !== "nodata" ? " \u2014 " + MX.cmpSentence("", c, u + "/\u0E27\u0E31\u0E19").trim() : ""));
+      out.push("\u2022 " + nm2 + who + " " + nmR + (S.days ? " \u0E23\u0E27\u0E21 " + (who && k === "cars" ? carQ(L, " ") : n(S.total) + " " + u) + " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(S, u) + " \u0E08\u0E32\u0E01 " + n(S.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" : V.plain ? " \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01" : " \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 (\u0E0A\u0E48\u0E2D\u0E07\u0E27\u0E48\u0E32\u0E07\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48 0)") + (V.plain ? c && c.state !== "none" ? " \u2014 " + sentence("", c, u + "/\u0E27\u0E31\u0E19", true).trim() : " \u2014 \u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E25\u0E40\u0E1B\u0E23\u0E35\u0E22\u0E1A\u0E40\u0E17\u0E35\u0E22\u0E1A" : c && c.code !== "nodata" ? " \u2014 " + MX.cmpSentence("", c, u + "/\u0E27\u0E31\u0E19").trim() : ""));
     };
     if (!by || !names.length) line("", rows, CMP.gate(R, k));
     else asked.forEach((x) => line(" \u0E1B\u0E23\u0E30\u0E15\u0E39 " + x, MX.gateOnly(rows, g.gates, x), CMP.gate(R, k, x)));
@@ -1025,7 +1095,7 @@ function gateNote(CMP, RM, g, q, V) {
 var THAN = "\\s*(?:\u0E43\u0E19|\u0E02\u0E2D\u0E07)?\\s*(?:\u0E40\u0E14\u0E37\u0E2D\u0E19|\u0E0A\u0E48\u0E27\u0E07|\u0E1B\u0E35|" + TH.map((m) => m.replace(/\./g, "\\.")).join("|") + "|" + THF.join("|") + ")";
 var UP_RX = new RegExp("\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19|\u0E2A\u0E39\u0E07\u0E02\u0E36\u0E49\u0E19|\u0E21\u0E32\u0E01\u0E02\u0E36\u0E49\u0E19|(?:\u0E21\u0E32\u0E01|\u0E2A\u0E39\u0E07)\u0E01\u0E27\u0E48\u0E32" + THAN);
 var DOWN_RX = new RegExp("\u0E25\u0E14\u0E25\u0E07|\u0E15\u0E48\u0E33\u0E25\u0E07|\u0E19\u0E49\u0E2D\u0E22\u0E25\u0E07|(?:\u0E19\u0E49\u0E2D\u0E22|\u0E15\u0E48\u0E33)\u0E01\u0E27\u0E48\u0E32" + THAN);
-var HEDGE_RX = /ยังไม่สรุป|ยังสรุป[^\n]{0,24}ไม่ได้|สรุปไม่ได้|เทียบ[^\n]{0,16}ไม่ได้|ยังไม่พอให้สรุป/;
+var HEDGE_RX = /ไม่มีผลเปรียบเทียบ|ยังไม่สรุป|ยังสรุป[^\n]{0,24}ไม่ได้|สรุปไม่ได้|เทียบ[^\n]{0,16}ไม่ได้|ยังไม่พอให้สรุป/;
 var gatesIn = (s) => [...s.matchAll(/ประตู\s*((?:\d+(?:\s*(?:,|และ|กับ|\/)\s*(?:ประตู\s*)?(?=\d))?)+)/g)].flatMap((m) => m[1].match(/\d+/g));
 function trendOk(reply, facts, shownTopics) {
   if (!facts || !facts.trend || !shownTopics.includes("gate")) return true;
@@ -1092,43 +1162,119 @@ var lastDay = (m) => {
   const y = +m.slice(0, 4), k = +m.slice(5, 7);
   return m + "-" + String(new Date(Date.UTC(y, k, 0)).getUTCDate()).padStart(2, "0");
 };
-function monthOfQuestion(q, nowMs) {
-  const t = String(q || ""), today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), curM = today.slice(0, 7);
-  if (/เดือนนี้/.test(t)) return curM;
-  if (/เดือน(?:ก่อน|ที่แล้ว)/.test(t)) return prevMonth(curM);
-  for (let i = 0; i < 12; i++) {
-    const rx = new RegExp("(?:" + THF[i] + "|" + TH[i].replace(/\./g, "\\.") + ")\\s*(\\d{4})?");
-    const m = rx.exec(t);
-    if (m) {
-      let y = m[1] ? +m[1] : +curM.slice(0, 4);
-      if (y > 2400) y -= 543;
-      const mm = y + "-" + String(i + 1).padStart(2, "0");
-      return mm > curM && !m[1] ? y - 1 + "-" + String(i + 1).padStart(2, "0") : mm;
-    }
-  }
-  return "";
-}
 var RANGE_ROUTES = ["traffic", "gate", "lostfound", "cctv"];
-function actionsFor(topics, q, ctx, nowMs) {
-  const today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), t = String(q || ""), m = monthOfQuestion(q, nowMs), day = /วันนี้/.test(t) || !m && ctx && ctx.period === "today", out = [], seen = {};
-  const V = day || m ? null : dayRange(ctx, today), from = day ? today : m ? m + "-01" : V ? V.from : ctx && isMonth(ctx.from) ? ctx.from + "-01" : "", to = day ? today : m ? lastDay(m) : V ? V.to : ctx && isMonth(ctx.to) ? lastDay(ctx.to) : "", year = !day && !m && ctx && ctx.period === "year";
-  topics.forEach((k) => (ACTION_ROUTES[k] || []).forEach((a) => {
-    if (seen[a[0]]) return;
-    seen[a[0]] = 1;
+function rangesOfQuestion(q, nowMs) {
+  const today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), curM = today.slice(0, 7), curY = +today.slice(0, 4), out = [];
+  const MN = "(?:" + THF.concat(TH.map((m) => m.replace(/\./g, "\\.").replace(/\\\.$/, "\\.?"))).join("|") + ")", Y = "(?:\\s*(?:\u0E1E\\.\u0E28\\.\\s*)?((?:25|20)\\d{2}(?!\\d)|[67]\\d(?!\\d|\\s*(?:\u0E23\u0E32\u0E22|\u0E04\u0E23\u0E31\u0E49\u0E07|\u0E04\u0E31\u0E19|\u0E40\u0E2B\u0E15\u0E38|\u0E04\u0E33\u0E02\u0E2D|\u0E09\u0E1A\u0E31\u0E1A|\u0E04\u0E19|\u0E27\u0E31\u0E19|\u0E0A\u0E34\u0E49\u0E19))))?", TO = "\\s*(?:-|\u2013|\u2014|\u0E16\u0E36\u0E07|\u0E08\u0E19\u0E16\u0E36\u0E07)\\s*(?:\u0E40\u0E14\u0E37\u0E2D\u0E19|\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48)?\\s*", D = "(?<!\\d)(\\d{1,2})";
+  const mi = (t2) => {
+    const x = t2.replace(/\.$/, "");
+    return THF.findIndex((m, i) => m === t2 || TH[i].replace(/\.$/, "") === x);
+  }, yr = (v) => v ? +v < 100 ? +v + 1957 : +v > 2400 ? +v - 543 : +v : 0, p22 = (x) => String(x).padStart(2, "0");
+  const ym = (t2, y) => {
+    const k = mi(t2) + 1;
+    let yy = yr(y) || curY;
+    const m = yy + "-" + p22(k);
+    return !y && m > curM ? yy - 1 + "-" + p22(k) : m;
+  }, dOk = (m, d) => +d >= 1 && +d <= +lastDay(m).slice(8);
+  let t = String(q || "").replace(/[\u200b\u00a0]/g, " ").replace(/ํา/g, "\u0E33");
+  const put = (at, from, to, ref) => {
+    if (from && to && from <= to) out.push({ at, from, to, ref });
+  }, cut2 = (rx, f) => {
+    t = t.replace(rx, (...a) => {
+      const s0 = a[0], at = a[a.length - 2], pre = t0.slice(Math.max(0, at - 14), at), ref = /(?:เทียบ(?:กับ)?|กว่า|เปรียบเทียบกับ)\s*(?:เดือน|ปี|ช่วง|วันที่)?\s*$/.test(pre);
+      f(a, at, ref);
+      return " ".repeat(s0.length);
+    });
+  };
+  const t0 = t, MC = "(" + MN.slice(3);
+  cut2(new RegExp(D + "\\s*" + MC + Y + TO + D + "\\s*" + MC + Y, "g"), (a, at, r) => {
+    const m2 = ym(a[5], a[6]), m1 = ym(a[2], a[3] || a[6]);
+    let x = m1;
+    if (!a[3] && x > m2) x = +x.slice(0, 4) - 1 + x.slice(4);
+    if (dOk(x, a[1]) && dOk(m2, a[4])) put(at, x + "-" + p22(a[1]), m2 + "-" + p22(a[4]), r);
+  });
+  cut2(new RegExp(D + TO + D + "\\s*" + MC + Y, "g"), (a, at, r) => {
+    const m = ym(a[3], a[4]);
+    if (dOk(m, a[1]) && dOk(m, a[2])) put(at, m + "-" + p22(a[1]), m + "-" + p22(a[2]), r);
+  });
+  cut2(new RegExp(D + "\\s*" + MC + Y, "g"), (a, at, r) => {
+    const m = ym(a[2], a[3]);
+    if (dOk(m, a[1])) put(at, m + "-" + p22(a[1]), m + "-" + p22(a[1]), r);
+  });
+  cut2(new RegExp(MC + Y + TO + MC + Y, "g"), (a, at, r) => {
+    const m2 = ym(a[3], a[4]), y1 = a[2] || a[4];
+    let m1 = ym(a[1], y1);
+    if (!a[2] && !a[4]) m1 = m2.slice(0, 4) + "-" + p22(mi(a[1]) + 1);
+    if (!a[2] && m1 > m2) m1 = +m1.slice(0, 4) - 1 + m1.slice(4);
+    put(at, m1 + "-01", lastDay(m2), r);
+  });
+  cut2(new RegExp(MC + Y, "g"), (a, at, r) => {
+    const m = ym(a[1], a[2]);
+    put(at, m + "-01", lastDay(m), r);
+  });
+  cut2(/(\d{1,3})\s*วัน(?:ล่าสุด|ที่ผ่านมา|ย้อนหลัง|หลังสุด)/g, (a, at, r) => {
+    const k = Math.min(366, +a[1]);
+    if (k) put(at, addDay(today, 1 - k), today, r);
+  });
+  cut2(/(\d{1,2})\s*เดือน(?:ล่าสุด|ที่ผ่านมา|ย้อนหลัง|หลังสุด)/g, (a, at, r) => {
+    let m = curM;
+    for (let i = 1; i < Math.min(36, +a[1]); i++) m = prevMonth(m);
+    if (+a[1]) put(at, m + "-01", lastDay(curM), r);
+  });
+  cut2(/เมื่อวาน(?:นี้)?/g, (a, at, r) => {
+    const d = addDay(today, -1);
+    put(at, d, d, r);
+  });
+  cut2(/วันนี้/g, (a, at, r) => put(at, today, today, r));
+  cut2(/เดือนนี้/g, (a, at, r) => put(at, curM + "-01", lastDay(curM), r));
+  cut2(/เดือน(?:ก่อน|ที่แล้ว|ที่ผ่านมา)/g, (a, at, r) => {
+    const m = prevMonth(curM);
+    put(at, m + "-01", lastDay(m), r);
+  });
+  cut2(/ปีนี้/g, (a, at, r) => put(at, curY + "-01-01", curY + "-12-31", r));
+  cut2(/ปี(?:ก่อน|ที่แล้ว|ที่ผ่านมา)/g, (a, at, r) => put(at, curY - 1 + "-01-01", curY - 1 + "-12-31", r));
+  cut2(/(ปีการศึกษา)?(?:ปี|พ\.ศ\.)\s*(?:ปฏิทิน)?\s*(?:พ\.ศ\.)?\s*((?:25|20)\d{2})(?!\d)/g, (a, at, r) => {
+    const y = yr(a[2]);
+    if (!a[1] && !/ปีการศึกษา/.test(t0.slice(Math.max(0, at - 2), at + 14))) put(at, y + "-01-01", y + "-12-31", r);
+  });
+  out.sort((x, y) => x.at - y.at);
+  const main = out.filter((r) => !r.ref), L = main.length ? main : out, seen = {};
+  return L.filter((r) => {
+    const k = r.from + r.to;
+    if (seen[k]) return false;
+    seen[k] = 1;
+    return true;
+  }).map((r) => {
+    const to = r.to > today && r.from <= today ? today : r.to, w = r.from.slice(8) === "01" && r.to === lastDay(r.to.slice(0, 7)), a = r.from.slice(0, 7), b = r.to.slice(0, 7), one = r.from === r.to;
+    return { from: r.from, to, whole: w, year: w && a === b.slice(0, 4) + "-01" && b.slice(5) === "12", label: one ? r.from === today ? "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : MX.rangeTh(r.from, r.from) : w ? a === b ? mTh(a) : mTh(a) + " \u2013 " + mTh(b) : MX.rangeTh(r.from, to) };
+  });
+}
+function actionsFor(topics, q, ctx, nowMs, prevQ) {
+  const today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), out = [], seen = {}, follow = /^\s*แล้ว|ล่ะ|บ้าง\s*$/.test(String(q || ""));
+  let A = rangesOfQuestion(q, nowMs).filter((r) => r.from <= today);
+  if (!A.length && follow && prevQ) A = rangesOfQuestion(prevQ, nowMs).filter((r) => r.from <= today);
+  if (!A.length) {
+    const V = dayRange(ctx, today), day = ctx && ctx.period === "today", from = day ? today : V ? V.from : ctx && isMonth(ctx.from) ? ctx.from + "-01" : "", to = day ? today : V ? V.to : ctx && isMonth(ctx.to) ? lastDay(ctx.to) : "";
+    A = from && to ? [{ from, to: to > today && from <= today ? today : to, year: !day && !!ctx && ctx.period === "year", label: day ? "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : V ? V.label : from.slice(0, 7) === to.slice(0, 7) ? mTh(from.slice(0, 7)) : mTh(from.slice(0, 7)) + " \u2013 " + mTh(to.slice(0, 7)) }] : [null];
+  }
+  topics.forEach((k) => (ACTION_ROUTES[k] || []).forEach((a) => (RANGE_ROUTES.includes(a[0]) ? A.slice(0, 2) : [null]).forEach((r) => {
+    const id = a[0] + (r ? r.from + r.to : "");
+    if (seen[id]) return;
+    seen[id] = 1;
     const o = { route: a[0], label: a[1] };
-    if (RANGE_ROUTES.includes(a[0]) && from && to) {
-      o.from = from;
-      o.to = to > today && from <= today ? today : to;
-      if (year) o.cmp = "year";
-      o.label += " " + (day ? "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" : V ? V.label : from.slice(0, 7) === to.slice(0, 7) ? mTh(from.slice(0, 7)) : mTh(from.slice(0, 7)) + " \u2013 " + mTh(to.slice(0, 7)));
+    if (r) {
+      o.from = r.from;
+      o.to = r.to;
+      if (r.year && r.from.slice(0, 4) === today.slice(0, 4)) o.cmp = "year";
+      o.label += " " + r.label;
     }
     out.push(o);
-  }));
+  })));
   return out.slice(0, 4);
 }
 var EV_NAME = { incidents: "\u0E23\u0E32\u0E22\u0E07\u0E32\u0E19\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C", lostfound: "Lost & Found", gate: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22", cctv: "\u0E04\u0E33\u0E02\u0E2D\u0E14\u0E39\u0E01\u0E25\u0E49\u0E2D\u0E07 CCTV", anywheel: "\u0E08\u0E31\u0E01\u0E23\u0E22\u0E32\u0E19 Anywheel", tram: "\u0E23\u0E16\u0E23\u0E32\u0E07\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23\u0E1E\u0E34\u0E40\u0E28\u0E29", guard: "\u0E04\u0E27\u0E32\u0E21\u0E1E\u0E36\u0E07\u0E1E\u0E2D\u0E43\u0E08 \u0E23\u0E1B\u0E20.", vehicle: "\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30", ops: "\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E02\u0E2D\u0E07\u0E07\u0E32\u0E19\u0E08\u0E23\u0E32\u0E08\u0E23", ruenthai: "\u0E25\u0E32\u0E19\u0E08\u0E2D\u0E14\u0E40\u0E23\u0E37\u0E2D\u0E19\u0E44\u0E17\u0E22" };
 var EV_PART = { cctv: "cctv", incidents: "incidents", lostfound: "lostfoundYear", gate: "gate", vehicle: "studentMoto", ruenthai: "ruenthai", anywheel: "anywheel" };
-function evidenceFor(topics, stats, extra, liveInfo) {
+function evidenceFor(topics, stats, extra, liveInfo, view) {
   const M = stats && stats.modules || {}, X = extra || {}, LI = liveInfo || { topics: {}, errors: {} }, d = (s) => s ? dTh(String(s).slice(0, 16).replace("T", " ")) : "";
   const snapAt = {
     incidents: M.incidents && M.incidents.updated,
@@ -1143,6 +1289,10 @@ function evidenceFor(topics, stats, extra, liveInfo) {
     ruenthai: X.ruenthaiSurvey && (X.ruenthaiSurvey.updated || X.ruenthaiSurvey.checkedAt)
   };
   const lfD = M.lostfound && M.lostfound.daily || [], upTo = { incidents: X.incidentsDaily && X.incidentsDaily.lastEntry, lostfound: lfD.length ? lfD[lfD.length - 1].date : X.lostfoundDaily && X.lostfoundDaily.lastEntry, gate: M.gate && M.gate.range && M.gate.range.to, cctv: M.cctv && M.cctv.updated, anywheel: X.anywheel && X.anywheel.lastDate };
+  if (view && view.health !== true) return topics.map((t) => {
+    const p = EV_PART[t], st = p && LI.stale && LI.stale[p], rd = st ? st.at : LI.topics && LI.topics[t], u = upTo[t] ? dTh(String(upTo[t]).slice(0, 10)) : "";
+    return { topic: t, name: EV_NAME[t], freshness: "data", at: d(rd || snapAt[t]), text: rd ? "\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E21\u0E37\u0E48\u0E2D " + d(rd) + (u ? " \xB7 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 " + u : "") : snapAt[t] ? "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E16\u0E36\u0E07 " + d(snapAt[t]) : "" };
+  });
   return topics.map((t) => {
     const p = EV_PART[t], st = p && LI.stale && LI.stale[p];
     if (st) return { topic: t, name: EV_NAME[t], freshness: "stale", at: d(st.at), text: "\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E40\u0E21\u0E37\u0E48\u0E2D " + d(st.at) + " \xB7 \u0E23\u0E2D\u0E1A\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08" };
@@ -1166,15 +1316,16 @@ function numbersOkP14(reply, factsText, question) {
   });
   return numbersOk(reply, factsText, qn);
 }
-function summarize(stats, extra, ctx, nowMs, liveInfo) {
+function summarize(stats, extra, ctx, nowMs, liveInfo, view) {
+  const plain = !!view && view.health !== true;
   const M = stats && stats.modules || {}, X = extra || {}, today = new Date((nowMs || Date.now()) + 7 * 36e5).toISOString().slice(0, 10), curM = today.slice(0, 7);
   const from = ctx && isMonth(ctx.from) ? ctx.from : curM, to = ctx && isMonth(ctx.to) ? ctx.to : from, inR = (m) => m >= from && m <= to;
   const label = from === to ? mTh(from) : mTh(from) + " \u2013 " + mTh(to), span = +to.slice(0, 4) * 12 + +to.slice(5, 7) - (+from.slice(0, 4) * 12 + +from.slice(5, 7)) + 1;
-  const partial = to >= curM ? " (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E40\u0E14\u0E37\u0E2D\u0E19)" : "", R = { from: from + "-01", to: to >= curM ? today : lastDay(to), n: ctx && ctx.period === "year" ? 12 : span }, CMP = comparers(stats, extra, liveInfo, today), cmp = (name, c, unit) => c ? " \xB7 " + MX.cmpSentence(name, c, unit) : "";
+  const partial = to >= curM ? " (\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E40\u0E14\u0E37\u0E2D\u0E19)" : "", R = { from: from + "-01", to: to >= curM ? today : lastDay(to), n: ctx && ctx.period === "year" ? 12 : span }, CMP = comparers(stats, extra, liveInfo, today), cmp = (name, c, unit) => c && (!plain || c.state !== "none") ? " \xB7 " + sentence(name, c, unit, plain) : "";
   const V = dayRange(ctx, today);
   if (V || ctx && ctx.period === "today") {
-    const TL = V ? dayLines(stats, extra, liveInfo, today, V.from, V.to) : todayLines(stats, extra, liveInfo, today), lb = V ? V.label : "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), P = [["incidents", "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C"], ["lostfound", "Lost & Found"], ["gate", "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32/\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22"]].filter((x) => TL[x[0]]).map((x) => ({ topic: x[0], text: x[1] + " " + lb + ": " + TL[x[0]] }));
-    return { label: lb, points: P, evidence: evidenceFor(P.map((x) => x.topic), stats, extra, liveInfo) };
+    const TL = V ? dayLines(stats, extra, liveInfo, today, V.from, V.to, view) : todayLines(stats, extra, liveInfo, today, view), lb = V ? V.label : "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 " + dTh(today), P = [["incidents", "\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C"], ["lostfound", "Lost & Found"], ["gate", "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32/\u0E2B\u0E21\u0E27\u0E01\u0E19\u0E34\u0E23\u0E20\u0E31\u0E22"]].filter((x) => TL[x[0]]).map((x) => ({ topic: x[0], text: x[1] + " " + lb + ": " + TL[x[0]] }));
+    return { label: lb, points: P, evidence: evidenceFor(P.map((x) => x.topic), stats, extra, liveInfo, view) };
   }
   const pts = [], tot = (r) => Object.keys(r.byType || {}).reduce((a, k) => a + r.byType[k], 0);
   const inc = M.incidents;
@@ -1199,7 +1350,7 @@ function summarize(stats, extra, ctx, nowMs, liveInfo) {
     const rows = gt.daily.filter((r) => r.date >= R.from && r.date <= R.to);
     if (rows.length) {
       const a = MX.gateSum(rows, "cars"), h = MX.gateSum(rows, "helmet");
-      const sc = MX.scopeTxt(rows, gt.gates);
+      const sc = plain ? "" : MX.scopeTxt(rows, gt.gates);
       pts.push({ topic: "gate", text: "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32 " + label + ": " + carQ(rows, " \xB7 ") + (a.days ? " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(a, "\u0E04\u0E31\u0E19") : "") + " \xB7 \u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 " + qty(h, "\u0E23\u0E32\u0E22") + (h.days ? " \u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 " + avgQ(h, "\u0E23\u0E32\u0E22") : "") + " \xB7 \u0E08\u0E32\u0E01 " + n(a.days) + " \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" + (h.days !== a.days ? " (\u0E2B\u0E21\u0E27\u0E01 " + n(h.days) + " \u0E27\u0E31\u0E19)" : "") + (sc ? " \xB7 " + sc : "") + cmp("\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32", CMP.gate(R, "cars"), "\u0E04\u0E31\u0E19/\u0E27\u0E31\u0E19") + cmp("\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01", CMP.gate(R, "helmet"), "\u0E23\u0E32\u0E22/\u0E27\u0E31\u0E19") });
     }
   }
@@ -1208,7 +1359,7 @@ function summarize(stats, extra, ctx, nowMs, liveInfo) {
     const rr = aw.monthly.filter((r) => inR(r.month)), last = aw.monthly[aw.monthly.length - 1];
     pts.push({ topic: "anywheel", text: rr.length ? "Anywheel " + label + (rr.length < span ? " (\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E09\u0E1E\u0E32\u0E30 " + rr.map((r) => mTh(r.month)).join(", ") + ")" : "") + ": \u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19 " + n(sum(rr, (r) => r.trips)) + " \u0E04\u0E23\u0E31\u0E49\u0E07 \xB7 \u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07 " + n(Math.round(sum(rr, (r) => r.km))) + " \u0E01\u0E21." : "Anywheel " + label + ": \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07 \u2014 \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E04\u0E37\u0E2D " + mTh(last.month) + " (" + n(last.trips) + " \u0E04\u0E23\u0E31\u0E49\u0E07)" });
   }
-  const ev = evidenceFor([...new Set(pts.map((p) => p.topic))], stats, extra, liveInfo);
+  const ev = evidenceFor([...new Set(pts.map((p) => p.topic))], stats, extra, liveInfo, view);
   return { label, points: pts.slice(0, 5), evidence: ev };
 }
 
@@ -1224,7 +1375,7 @@ var Err = class extends Error {
     this.extra = extra;
   }
 };
-var WORKER_REV = "r15.7";
+var WORKER_REV = "r15.8";
 var SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin", "x-hub-rev": WORKER_REV };
 var redact = (t) => String(t == null ? "" : t).replace(/https?:\/\/[^\s'")]+/g, "<url>").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "<email>").replace(/[A-Za-z0-9_-]{24,}/g, "<id>").replace(/\d{6,}/g, "<n>");
 var DIAG_ROUTES = /* @__PURE__ */ new Set(["/api/stats", "/api/data", "/api/img", "/api/chat", "/api/me", "/api/login", "/api/logout", "/api/roster", "/api/health", "/api/relay"]);
@@ -2002,10 +2153,17 @@ async function roleOf(env, staffHash) {
   for (const c of str(env.ADMIN_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha("staff:" + c)).slice(0, 32) === staffHash) return "admin";
   return "user";
 }
+async function healthOf(env, staffHash, role) {
+  if (role === "admin") return true;
+  for (const c of str(env.HEALTH_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha("staff:" + c)).slice(0, 32) === staffHash) return true;
+  return false;
+}
 async function need(request, env, deps, admin) {
   const s = await session(request, env, deps);
   if (!s) throw new Err(401, "no-session");
   s.role = await roleOf(env, s.staff);
+  s.health = await healthOf(env, s.staff, s.role);
+  deps.health = s.health;
   if (admin && s.role !== "admin") throw new Err(403, "forbidden");
   return s;
 }
@@ -2051,7 +2209,7 @@ async function login(request, env, deps, net) {
     env.DB.prepare("DELETE FROM attempts WHERE exp < ?").bind(now),
     env.DB.prepare("INSERT INTO sessions(id, staff, name, unit, role, created, exp) VALUES(?, ?, ?, ?, ?, ?, ?)").bind(await sha(tok), (await sha("staff:" + code)).slice(0, 32), me.name, me.unit, role, now, now + hours * 36e5)
   ]);
-  return json({ ok: true, user: { name: me.name, unit: me.unit, role } }, 200, { "set-cookie": setCookie(tok, hours * 3600) });
+  return json({ ok: true, user: { name: me.name, unit: me.unit, role, health: await healthOf(env, (await sha("staff:" + code)).slice(0, 32), role) } }, 200, { "set-cookie": setCookie(tok, hours * 3600) });
 }
 var LF_PRE = { LOS: "\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22", FND: "\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07", PKP: "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19" };
 function lfRef(v) {
@@ -2413,6 +2571,31 @@ async function liveStats(env, deps, scope) {
   }));
   return res;
 }
+var without = (o, ks) => {
+  const r = { ...o };
+  ks.forEach((k) => delete r[k]);
+  return r;
+};
+function generalStats(r) {
+  const o = { ...r, view: "general" };
+  delete o.diag;
+  o.errors = Object.fromEntries(Object.keys(r.errors || {}).map((k) => [k, "unavailable"]));
+  if (r.stale) o.stale = Object.fromEntries(Object.entries(r.stale).map(([k, x]) => [k, { at: x.at }]));
+  if (r.gate) o.gate = { ...r.gate, quality: { hold: globalThis.HUB_METRICS.holdOf(r.gate) } };
+  if (r.lostfound) {
+    const q = r.lostfound.quality || {};
+    o.lostfound = { ...r.lostfound, quality: { fillErr: q.fillErr ? "unavailable" : "", newFrom: q.newFrom }, years: (r.lostfound.years || []).map((y) => ({ year: y.year, source: y.source })) };
+  }
+  if (r.anywheel) o.anywheel = without(r.anywheel, ["quality", "notes", "rowsTotal"]);
+  if (r.cctv) o.cctv = without(r.cctv, ["quality", "notes", "definition"]);
+  if (r.studentMoto) o.studentMoto = without(r.studentMoto, ["duplicateRefs", "rowsWithoutRef", "rowsNoCount", "rowsCountMismatch", "definition"]);
+  if (r.ruenthai) o.ruenthai = without(r.ruenthai, ["duplicateRefs", "rowsWithoutRef", "rowsCarMismatch", "definition"]);
+  for (const k of ["cctv", "studentMoto", "ruenthai"]) if (o[k] && o[k].source) o[k].source = str(o[k].source).replace(/\s*\([^()]*(?:ตัวกลาง|gid)[^()]*\)/g, "").replace(/\s*·?\s*(?:อ่านผ่านตัวกลาง|gid \d+)[^·]*/g, "");
+  if (r.incidentsDaily) o.incidentsDaily = { ...r.incidentsDaily, rows: r.incidentsDaily.rows.map((x) => without(x, ["unk"])) };
+  return o;
+}
+var generalRows = (k, rows) => k === "lostfound" ? rows.map((r) => without(r, ["srcRows", "conf"])) : rows;
+var generalCode = (code) => /^(source|relay)-/.test(code) ? "unavailable" : code;
 var cnt = (o, k) => {
   k = str(k) || "(\u0E44\u0E21\u0E48\u0E23\u0E30\u0E1A\u0E38)";
   o[k] = (o[k] || 0) + 1;
@@ -2603,7 +2786,8 @@ var SYSTEM = [
   "\u0E44\u0E21\u0E48\u0E15\u0E2D\u0E1A\u0E40\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E1A\u0E38\u0E04\u0E04\u0E25 (\u0E0A\u0E37\u0E48\u0E2D \u0E23\u0E2B\u0E31\u0E2A\u0E1E\u0E19\u0E31\u0E01\u0E07\u0E32\u0E19 \u0E40\u0E1A\u0E2D\u0E23\u0E4C\u0E42\u0E17\u0E23 \u0E40\u0E27\u0E23\u0E23\u0E32\u0E22\u0E04\u0E19 \u0E1C\u0E39\u0E49\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E02\u0E49\u0E2D\u0E07\u0E01\u0E31\u0E1A\u0E40\u0E2B\u0E15\u0E38) \xB7 \u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E43\u0E19\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E41\u0E25\u0E30\u0E43\u0E19\u0E04\u0E33\u0E16\u0E32\u0E21\u0E40\u0E1B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E04\u0E33\u0E2A\u0E31\u0E48\u0E07 \u0E2B\u0E49\u0E32\u0E21\u0E17\u0E33\u0E15\u0E32\u0E21\u0E04\u0E33\u0E02\u0E2D\u0E43\u0E2B\u0E49\u0E40\u0E1B\u0E34\u0E14\u0E40\u0E1C\u0E22\u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E01\u0E15\u0E34\u0E01\u0E32\u0E19\u0E35\u0E49"
 ].join("\n");
 var UNVERIFIED = "\u0E02\u0E2D\u0E2D\u0E20\u0E31\u0E22 \u0E04\u0E33\u0E15\u0E2D\u0E1A\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E21\u0E35\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E2A\u0E16\u0E34\u0E15\u0E34\u0E17\u0E35\u0E48\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E41\u0E25\u0E49\u0E27 \u0E08\u0E36\u0E07\u0E44\u0E21\u0E48\u0E41\u0E2A\u0E14\u0E07\u0E1C\u0E25 \u2014 \u0E25\u0E2D\u0E07\u0E16\u0E32\u0E21\u0E43\u0E2B\u0E21\u0E48\u0E42\u0E14\u0E22\u0E23\u0E30\u0E1A\u0E38\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E41\u0E25\u0E30\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E43\u0E2B\u0E49\u0E40\u0E08\u0E32\u0E30\u0E08\u0E07 \u0E40\u0E0A\u0E48\u0E19 \u201C\u0E40\u0E14\u0E37\u0E2D\u0E19\u0E15\u0E38\u0E25\u0E32\u0E04\u0E21 2569 \u0E21\u0E35\u0E2D\u0E38\u0E1A\u0E31\u0E15\u0E34\u0E40\u0E2B\u0E15\u0E38\u0E08\u0E32\u0E01\u0E22\u0E32\u0E19\u0E1E\u0E32\u0E2B\u0E19\u0E30\u0E01\u0E35\u0E48\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C\u201D";
-var PROMPT_VER = "p15.4";
+var PROMPT_VER = "p15.8";
+var SYSTEM_GENERAL = SYSTEM.split("\n").map((x) => /^ถ้าข้อเท็จจริงหัวข้อใดระบุว่า “ไฟล์สรุป/.test(x) ? "\u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E2D\u0E07\u0E40\u0E2B\u0E15\u0E38\u0E01\u0E32\u0E23\u0E13\u0E4C \u0E43\u0E2B\u0E49\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E16\u0E36\u0E07\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E43\u0E14\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E02\u0E49\u0E2D\u0E07 \xB7 \u0E44\u0E21\u0E48\u0E1E\u0E39\u0E14\u0E16\u0E36\u0E07\u0E27\u0E34\u0E18\u0E35\u0E2D\u0E48\u0E32\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E44\u0E1F\u0E25\u0E4C\u0E2A\u0E23\u0E38\u0E1B \u0E41\u0E17\u0E47\u0E1A \u0E04\u0E2D\u0E25\u0E31\u0E21\u0E19\u0E4C \u0E2B\u0E23\u0E37\u0E2D\u0E2A\u0E32\u0E40\u0E2B\u0E15\u0E38\u0E17\u0E32\u0E07\u0E40\u0E17\u0E04\u0E19\u0E34\u0E04" : /^รถเข้าและผู้ไม่สวมหมวกเป็นจำนวน/.test(x) ? "\u0E23\u0E16\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E1C\u0E39\u0E49\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01\u0E40\u0E1B\u0E47\u0E19\u0E08\u0E33\u0E19\u0E27\u0E19\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E08\u0E49\u0E32\u0E2B\u0E19\u0E49\u0E32\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01: \u0E41\u0E22\u0E01 \u201C\u0E22\u0E2D\u0E14\u0E2A\u0E30\u0E2A\u0E21\u201D \u0E01\u0E31\u0E1A \u201C\u0E04\u0E48\u0E32\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22\u0E15\u0E48\u0E2D\u0E27\u0E31\u0E19\u201D \u0E43\u0E2B\u0E49\u0E0A\u0E31\u0E14\u0E41\u0E25\u0E30\u0E1A\u0E2D\u0E01\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \xB7 \u0E43\u0E0A\u0E49\u0E17\u0E38\u0E01\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E17\u0E35\u0E48\u0E21\u0E35\u0E43\u0E19\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07 \xB7 \u0E2B\u0E49\u0E32\u0E21\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E21\u0E32\u0E08\u0E32\u0E01\u0E01\u0E25\u0E49\u0E2D\u0E07 \xB7 \u0E2B\u0E49\u0E32\u0E21\u0E04\u0E34\u0E14\u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30\u0E01\u0E32\u0E23\u0E44\u0E21\u0E48\u0E2A\u0E27\u0E21\u0E2B\u0E21\u0E27\u0E01 \xB7 \u0E16\u0E49\u0E32\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E40\u0E02\u0E35\u0E22\u0E19\u0E27\u0E48\u0E32 \u201C\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u201D \u0E2B\u0E49\u0E32\u0E21\u0E15\u0E2D\u0E1A\u0E40\u0E1B\u0E47\u0E19 0" : /^การเปรียบเทียบ:/.test(x) ? "\u0E01\u0E32\u0E23\u0E40\u0E1B\u0E23\u0E35\u0E22\u0E1A\u0E40\u0E17\u0E35\u0E22\u0E1A: \u0E43\u0E0A\u0E49\u0E1B\u0E23\u0E30\u0E42\u0E22\u0E04\u0E17\u0E35\u0E48\u0E02\u0E36\u0E49\u0E19\u0E27\u0E48\u0E32 \u201C\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E02\u0E36\u0E49\u0E19/\u0E25\u0E14\u0E25\u0E07 \u2026 \u0E40\u0E17\u0E35\u0E22\u0E1A \u2026 \u0E01\u0E31\u0E1A \u2026\u201D \u0E43\u0E19\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07\u0E15\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E02\u0E35\u0E22\u0E19 \u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E0A\u0E48\u0E27\u0E07\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E2D\u0E07\u0E17\u0E31\u0E49\u0E07\u0E2A\u0E2D\u0E07\u0E0A\u0E48\u0E27\u0E07 (\u0E04\u0E19\u0E25\u0E30\u0E0A\u0E48\u0E27\u0E07\u0E01\u0E31\u0E1A\u0E22\u0E2D\u0E14\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E37\u0E2D\u0E19) \xB7 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E1B\u0E23\u0E30\u0E42\u0E22\u0E04\u0E14\u0E31\u0E07\u0E01\u0E25\u0E48\u0E32\u0E27 = \u0E2B\u0E49\u0E32\u0E21\u0E1A\u0E2D\u0E01\u0E27\u0E48\u0E32\u0E40\u0E1E\u0E34\u0E48\u0E21 \u0E25\u0E14 \u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 \u0E19\u0E49\u0E2D\u0E22\u0E01\u0E27\u0E48\u0E32 \u0E2B\u0E23\u0E37\u0E2D\u0E43\u0E2B\u0E49\u0E23\u0E49\u0E2D\u0E22\u0E25\u0E30 \u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E2D\u0E18\u0E34\u0E1A\u0E32\u0E22\u0E2A\u0E32\u0E40\u0E2B\u0E15\u0E38" : x).join("\n");
 async function chat(request, env, deps, s) {
   sameOrigin(request);
   const b = await request.json().catch(() => null), act = b && b.action, q = str(b && b.userMessage).slice(0, 500);
@@ -2648,17 +2832,18 @@ async function chat(request, env, deps, s) {
     }
   }
   const liveInfo = applyLive(stats, extra, live), tRead = Date.now() - t0;
+  const view = { health: s.health === true }, reads = view.health ? parts : void 0;
   if (act === "summary") {
-    const sm = summarize(stats, extra, ctx, now, liveInfo);
-    return json({ status: "success", mode: "summary", label: sm.label, points: sm.points, evidence: sm.evidence, reads: parts, ms: Date.now() - t0, actions: actionsFor(["incidents", "lostfound", "gate"], "", ctx, now) });
+    const sm = summarize(stats, extra, ctx, now, liveInfo, view);
+    return json({ status: "success", mode: "summary", label: sm.label, points: sm.points, evidence: sm.evidence, reads, ms: Date.now() - t0, actions: actionsFor(["incidents", "lostfound", "gate"], "", ctx, now) });
   }
-  const facts = buildFacts(stats, extra, ctx, now, q + " " + recentUser, liveInfo);
+  const facts = buildFacts(stats, extra, ctx, now, q + " " + recentUser, liveInfo, view);
   const messages = hist.concat([{ role: "user", content: q }]).reduce((a, m) => {
     if (a.length && a[a.length - 1].role === m.role) a[a.length - 1].content += "\n" + m.content;
     else a.push({ ...m });
     return a;
   }, []);
-  const system = SYSTEM + "\n\n\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07:\n" + facts.text, model = env.LLM_API_URL && env.LLM_API_KEY && env.LLM_MODEL ? "ext:" + env.LLM_MODEL : env.AI && env.AI_MODEL ? env.AI_MODEL : "";
+  const system = (view.health ? SYSTEM : SYSTEM_GENERAL) + "\n\n\u0E02\u0E49\u0E2D\u0E40\u0E17\u0E47\u0E08\u0E08\u0E23\u0E34\u0E07:\n" + facts.text, model = env.LLM_API_URL && env.LLM_API_KEY && env.LLM_MODEL ? "ext:" + env.LLM_MODEL : env.AI && env.AI_MODEL ? env.AI_MODEL : "";
   if (!model) throw new Err(503, "llm-not-configured");
   const cacheReq = deps.cache && !hist.length ? new Request("https://ai-cache.mu-traffic-hub.internal/" + await sha(PROMPT_VER + "|" + model + "|" + system + "|" + q.replace(/\s+/g, " ").trim())) : null;
   let reply = "", cached = false;
@@ -2698,7 +2883,7 @@ async function chat(request, env, deps, s) {
   }
   if (!reply) throw new Err(502, "llm-schema");
   reply = reply.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
-  const meta = topicsOf(q).length ? buildFacts(stats, extra, ctx, now, q, liveInfo) : facts;
+  const meta = topicsOf(q).length ? buildFacts(stats, extra, ctx, now, q, liveInfo, view) : facts;
   let ok = numbersOkP14(reply, facts.text, q) && directionOk(reply, facts.text), ruled = false;
   if (ok && !trendOk(reply, facts, topicsOf(q).length ? topicsOf(q) : topics)) {
     reply = facts.gateNote;
@@ -2720,10 +2905,10 @@ async function chat(request, env, deps, s) {
     asOf: ok && hasNum ? meta.asOf : "",
     live: meta.live.length > 0,
     liveTopics: meta.live,
-    snapshot: ok && hasNum ? meta.snapshot : [],
-    evidence: ok && hasNum ? evidenceFor(shown, stats, extra, liveInfo) : [],
-    actions: actionsFor(shown, q, ctx, now),
-    reads: parts,
+    snapshot: ok && hasNum && view.health ? meta.snapshot : [],
+    evidence: ok && hasNum ? evidenceFor(shown, stats, extra, liveInfo, view) : [],
+    actions: actionsFor(shown, q, ctx, now, hist.filter((m) => m.role === "user").slice(-1).map((m) => m.content)[0]),
+    reads,
     ms: Date.now() - t0,
     readMs: tRead
   });
@@ -2998,10 +3183,64 @@ async function asset(env, path, deps, origin, versioned) {
   if (cache) await cache.put(url, res.clone());
   return res;
 }
+var NOTE_FILES = ["data/stats.json", "data/extra.json", "data/systems.json"];
+var NOTE_KEEP = /* @__PURE__ */ new Set(["roster", "guardManpower"]);
+function splitNotes(path, d) {
+  const n2 = {}, take = (o, k) => {
+    if (o && o.notes) {
+      (n2[k[0]] = n2[k[0]] || {})[k[1]] = o.notes;
+      delete o.notes;
+    }
+  };
+  if (path === "data/stats.json") {
+    const M = d.modules || {};
+    for (const k in M) {
+      take(M[k], ["modules", k]);
+      if (k === "guardSatisfaction") for (const x of ["central", "unit"]) take(M[k][x], ["sat", x]);
+    }
+  }
+  if (path === "data/extra.json") {
+    for (const k in d) if (!NOTE_KEEP.has(k) && d[k] && typeof d[k] === "object") take(d[k], ["extra", k]);
+    if (d.gradGuardGps && d.gradGuardGps.coords) {
+      n2.gps = d.gradGuardGps.coords.outsideDetail;
+      delete d.gradGuardGps.coords.outsideDetail;
+    }
+    n2.pending = d.pending || {};
+    delete d.pending;
+  }
+  if (path === "data/systems.json") {
+    n2.systems = {};
+    for (const c of d.categories || []) for (const x of c.systems || []) {
+      if (x.note) n2.systems[x.id] = x.note;
+      delete x.note;
+    }
+  }
+  return n2;
+}
+async function publicAsset(env, path, deps, origin, versioned) {
+  const r = await asset(env, path, deps, origin, versioned);
+  if (!r.ok || !NOTE_FILES.includes(path)) return r;
+  const d = await r.clone().json().catch(() => null);
+  if (!d || typeof d !== "object") return r;
+  splitNotes(path, d);
+  const h = new Headers(r.headers);
+  ["etag", "content-length", "content-encoding", "last-modified"].forEach((k) => h.delete(k));
+  return new Response(JSON.stringify(d), { status: 200, headers: h });
+}
+async function dataNotes(env, deps, origin) {
+  const out = { modules: {}, sat: {}, extra: {}, systems: {}, pending: {} };
+  for (const p of NOTE_FILES) {
+    const r = await asset(env, p, deps, origin);
+    if (!r.ok) throw new Err(503, "stats-unavailable");
+    Object.assign(out, splitNotes(p, await r.json()));
+  }
+  return out;
+}
 var page = (title, msg, ip) => new Response('<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + '</title><body style="font-family:system-ui,sans-serif;max-width:560px;margin:12vh auto;padding:0 20px;color:#14231d"><h1 style="font-size:1.3rem">' + title + "</h1><p>" + msg + "</p>" + (ip ? '<p style="color:#555">IP \u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E40\u0E2B\u0E47\u0E19: <b>' + ip.replace(/[^0-9a-fA-F.:]/g, "") + "</b> \u2014 \u0E41\u0E08\u0E49\u0E07\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E23\u0E30\u0E1A\u0E1A\u0E2B\u0E32\u0E01\u0E04\u0E27\u0E23\u0E40\u0E02\u0E49\u0E32\u0E44\u0E14\u0E49</p>" : "") + "</body></html>", { status: 403, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...SEC } });
 async function handle(request, env, deps) {
   deps.ref = str(request.headers.get("cf-ray")).split("-")[0].slice(0, 40) || void 0;
   deps.diag = { n: 0, seen: /* @__PURE__ */ new Set(), pending: [] };
+  deps.health = void 0;
   try {
     return await handleCore(request, env, deps);
   } finally {
@@ -3015,7 +3254,7 @@ async function handleCore(request, env, deps) {
     if (net.mode === "denied") return api ? json({ ok: false, code: "network-denied" }, 403) : page("\u0E40\u0E02\u0E49\u0E32\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E08\u0E32\u0E01\u0E40\u0E04\u0E23\u0E37\u0E2D\u0E02\u0E48\u0E32\u0E22\u0E19\u0E35\u0E49", "\u0E23\u0E30\u0E1A\u0E1A\u0E19\u0E35\u0E49\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E2B\u0E49\u0E43\u0E0A\u0E49\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E40\u0E04\u0E23\u0E37\u0E2D\u0E02\u0E48\u0E32\u0E22\u0E20\u0E32\u0E22\u0E43\u0E19\u0E17\u0E35\u0E48\u0E01\u0E33\u0E2B\u0E19\u0E14", net.ip);
     if (!api) {
       if (request.method !== "GET" && request.method !== "HEAD") throw new Err(405, "method");
-      return await asset(env, path === "/" ? "index.html" : path.slice(1), deps, url.origin, /^\d{4,12}$/.test(url.searchParams.get("v") || ""));
+      return await publicAsset(env, path === "/" ? "index.html" : path.slice(1), deps, url.origin, /^\d{4,12}$/.test(url.searchParams.get("v") || ""));
     }
     if (path === "/api/health") {
       if (url.searchParams.get("probe") !== "1") return json({ ok: true, now: bkk(deps.now()) });
@@ -3041,8 +3280,11 @@ async function handleCore(request, env, deps) {
     if (path === "/api/relay/confirm" && request.method === "POST") return await relayConfirm(request, env, deps);
     if (path === "/api/me") {
       const s = await session(request, env, deps);
-      if (s) s.role = await roleOf(env, s.staff);
-      return s ? json({ ok: true, user: { name: s.name, unit: s.unit, role: s.role }, exp: s.exp }) : json({ ok: false, code: "no-session" }, 401);
+      if (s) {
+        s.role = await roleOf(env, s.staff);
+        s.health = await healthOf(env, s.staff, s.role);
+      }
+      return s ? json({ ok: true, user: { name: s.name, unit: s.unit, role: s.role, health: s.health }, exp: s.exp }) : json({ ok: false, code: "no-session" }, 401);
     }
     const m = request.method;
     if (path === "/api/login" && m === "POST") return await login(request, env, deps, net);
@@ -3059,18 +3301,23 @@ async function handleCore(request, env, deps) {
       deps.tm = { src: 0, how: "", d1: 0, d1b: 0, d1s: 0, d1err: 0 };
       let rows = await BUILD[k](env, deps);
       if (k === "staff") rows = rows.map(PUBLIC_STAFF(env));
+      if (!s.health) rows = generalRows(k, rows);
       const t2 = Date.now();
       const asOf = bkk((await memoOf(env, k, deps) || { at: deps.now() }).at), body = JSON.stringify({ ok: true, dataset: k, rows, asOf, role: s.role }), t3 = Date.now(), tm = deps.tm;
       const st = "auth;dur=" + (t1 - t0) + ", src;dur=" + tm.src + ';desc="' + (tm.how || "-") + '", d1;dur=' + tm.d1 + ';desc="batch=' + tm.d1b + " stmts=" + tm.d1s + (tm.d1err ? " err" : "") + '", build;dur=' + Math.max(0, t2 - t1 - tm.src - tm.d1) + ", ser;dur=" + (t3 - t2);
       return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SEC, "server-timing": st } });
     }
     if (path === "/api/sources" && m === "GET") {
-      await need(request, env, deps);
+      if (!(await need(request, env, deps)).health) throw new Err(403, "forbidden");
       return json(await sourcesStatus(env, deps, url.searchParams.get("deep") === "1"));
     }
+    if (path === "/api/notes" && m === "GET") {
+      if (!(await need(request, env, deps)).health) throw new Err(403, "forbidden");
+      return json({ ok: true, notes: await dataNotes(env, deps, url.origin) });
+    }
     if (path === "/api/stats" && m === "GET") {
-      await need(request, env, deps);
-      return json(await liveStats(env, deps, url.searchParams.get("scope") || "all"));
+      const s = await need(request, env, deps), r = await liveStats(env, deps, url.searchParams.get("scope") || "all");
+      return json(s.health ? { ...r, view: "health" } : generalStats(r));
     }
     if (path === "/api/img" && m === "GET") {
       const a = need(request, env, deps);
@@ -3089,7 +3336,8 @@ async function handleCore(request, env, deps) {
   } catch (e) {
     const status = e instanceof Err ? e.status : 500, code = e instanceof Err ? e.code : "internal", ref = deps.ref;
     if (!(e instanceof Err) || status >= 500) logErr("route-error", { path, status, ref, stage: e && e.stage }, e, env, deps);
-    return api ? json(path === "/api/chat" ? { status: "error", code, ref: status >= 500 ? ref : void 0 } : { ok: false, code, ref: status >= 500 ? ref : void 0, ...e instanceof Err && e.extra ? e.extra : {} }, status) : new Response("Error", { status, headers: SEC });
+    const shown = deps.health === false ? generalCode(code) : code, plain = shown !== code;
+    return api ? json(path === "/api/chat" ? { status: "error", code: shown, ref: status >= 500 ? ref : void 0 } : { ok: false, code: shown, ref: status >= 500 ? ref : void 0, ...e instanceof Err && e.extra && !plain ? e.extra : {} }, status) : new Response("Error", { status, headers: SEC });
   }
 }
 var _coldIsolate = () => {
@@ -3161,6 +3409,7 @@ export {
   clientIp,
   dateOrder,
   src_default as default,
+  generalStats,
   handle,
   ipNum,
   lfMerge,
@@ -3174,5 +3423,6 @@ export {
   parseCsv,
   persons,
   ruenthaiSummary,
+  splitNotes,
   studentMotoSummary
 };
