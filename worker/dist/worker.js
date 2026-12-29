@@ -2153,16 +2153,15 @@ async function roleOf(env, staffHash) {
   for (const c of str(env.ADMIN_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha("staff:" + c)).slice(0, 32) === staffHash) return "admin";
   return "user";
 }
-async function healthOf(env, staffHash, role) {
-  if (role === "admin") return true;
-  for (const c of str(env.HEALTH_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha("staff:" + c)).slice(0, 32) === staffHash) return true;
-  return false;
+async function healthOf(env, staffHash) {
+  const list = str(env.HEALTH_CODES).split(/[\s,]+/).filter(Boolean);
+  return list.length === 1 && (await sha("staff:" + list[0])).slice(0, 32) === staffHash;
 }
 async function need(request, env, deps, admin) {
   const s = await session(request, env, deps);
   if (!s) throw new Err(401, "no-session");
   s.role = await roleOf(env, s.staff);
-  s.health = await healthOf(env, s.staff, s.role);
+  s.health = await healthOf(env, s.staff);
   deps.health = s.health;
   if (admin && s.role !== "admin") throw new Err(403, "forbidden");
   return s;
@@ -2209,7 +2208,7 @@ async function login(request, env, deps, net) {
     env.DB.prepare("DELETE FROM attempts WHERE exp < ?").bind(now),
     env.DB.prepare("INSERT INTO sessions(id, staff, name, unit, role, created, exp) VALUES(?, ?, ?, ?, ?, ?, ?)").bind(await sha(tok), (await sha("staff:" + code)).slice(0, 32), me.name, me.unit, role, now, now + hours * 36e5)
   ]);
-  return json({ ok: true, user: { name: me.name, unit: me.unit, role, health: await healthOf(env, (await sha("staff:" + code)).slice(0, 32), role) } }, 200, { "set-cookie": setCookie(tok, hours * 3600) });
+  return json({ ok: true, user: { name: me.name, unit: me.unit, role, health: await healthOf(env, (await sha("staff:" + code)).slice(0, 32)) } }, 200, { "set-cookie": setCookie(tok, hours * 3600) });
 }
 var LF_PRE = { LOS: "\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E39\u0E0D\u0E2B\u0E32\u0E22", FND: "\u0E1E\u0E1A\u0E2A\u0E34\u0E48\u0E07\u0E02\u0E2D\u0E07", PKP: "\u0E23\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E04\u0E37\u0E19" };
 function lfRef(v) {
@@ -3258,7 +3257,7 @@ async function handleCore(request, env, deps) {
     }
     if (path === "/api/health") {
       if (url.searchParams.get("probe") !== "1") return json({ ok: true, now: bkk(deps.now()) });
-      await need(request, env, deps, true);
+      if (!(await need(request, env, deps, true)).health) throw new Err(403, "forbidden");
       const out = { ok: true, ref: str(env.ASSET_REF) || (env.ASSETS ? "pages" : ""), network: net.mode, now: bkk(deps.now()), ai: env.LLM_API_URL ? "external" : env.AI && env.AI_MODEL ? "workers-ai" : "none", admins: str(env.ADMIN_CODES) ? "set" : "unset", sources: {} };
       for (const k of Object.keys(SOURCES(env))) {
         try {
@@ -3282,7 +3281,7 @@ async function handleCore(request, env, deps) {
       const s = await session(request, env, deps);
       if (s) {
         s.role = await roleOf(env, s.staff);
-        s.health = await healthOf(env, s.staff, s.role);
+        s.health = await healthOf(env, s.staff);
       }
       return s ? json({ ok: true, user: { name: s.name, unit: s.unit, role: s.role, health: s.health }, exp: s.exp }) : json({ ok: false, code: "no-session" }, 401);
     }

@@ -408,12 +408,13 @@ async function session(request, env, deps) {
 }
 // สิทธิ์ผู้ดูแลตรวจกับ ADMIN_CODES “ณ ตอนที่เรียก” ทุกครั้ง (ถอดรหัสออกจากรายการแล้วสิทธิ์หายทันที ไม่ต้องรอ session หมดอายุ)
 async function roleOf(env, staffHash) { for (const c of str(env.ADMIN_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha('staff:' + c)).slice(0, 32) === staffHash) return 'admin'; return 'user'; }
-// รอบ 15.8: สิทธิ์ดู “สุขภาพข้อมูล” (อ่านอย่างเดียว) แยกจากสิทธิ์ผู้ดูแล — HEALTH_CODES (Secret) เปิดให้เห็นสถานะแหล่งข้อมูลและรายการที่ต้องตรวจเท่านั้น
-//   ไม่ให้สิทธิ์แก้รายชื่อเวรหรือเขียนส่วนใด · ผู้ดูแล (ADMIN_CODES) เห็นได้ด้วย · ตรวจทุกคำขอจากค่าใน session ฝั่งบริการ ไม่ใช้ชื่อที่แสดงหรือค่าที่หน้าเว็บส่งมา · ไม่ตั้งค่า = ไม่มีใครเห็น
-async function healthOf(env, staffHash, role) { if (role === 'admin') return true; for (const c of str(env.HEALTH_CODES).split(/[\s,]+/).filter(Boolean)) if ((await sha('staff:' + c)).slice(0, 32) === staffHash) return true; return false; }
+// รอบ 15.8.1: สิทธิ์ดู “สุขภาพข้อมูล” (อ่านอย่างเดียว) ให้บัญชีเดียว คือรหัสใน HEALTH_CODES (Secret) · สิทธิ์ผู้ดูแล (ADMIN_CODES) ไม่ได้สิทธิ์นี้อัตโนมัติ
+//   ไม่ให้สิทธิ์แก้รายชื่อเวรหรือเขียนส่วนใด · ตรวจทุกคำขอจากค่าใน session ฝั่งบริการ ไม่ใช้ชื่อที่แสดงหรือค่าที่หน้าเว็บส่งมา
+//   ปิดเมื่อไม่แน่ใจ: ไม่ตั้งค่า หรือใส่มากกว่าหนึ่งรหัส = ไม่มีใครเห็น
+async function healthOf(env, staffHash) { const list = str(env.HEALTH_CODES).split(/[\s,]+/).filter(Boolean); return list.length === 1 && (await sha('staff:' + list[0])).slice(0, 32) === staffHash; }
 async function need(request, env, deps, admin) {
   const s = await session(request, env, deps); if (!s) throw new Err(401, 'no-session');
-  s.role = await roleOf(env, s.staff); s.health = await healthOf(env, s.staff, s.role); deps.health = s.health;
+  s.role = await roleOf(env, s.staff); s.health = await healthOf(env, s.staff); deps.health = s.health;
   if (admin && s.role !== 'admin') throw new Err(403, 'forbidden'); return s;
 }
 function sameOrigin(request) { const o = request.headers.get('Origin'); if (o && o !== new URL(request.url).origin) throw new Err(403, 'bad-origin'); }
@@ -435,7 +436,7 @@ async function login(request, env, deps, net) {
   const tok = hex(crypto.getRandomValues(new Uint8Array(32))) + hex(crypto.getRandomValues(new Uint8Array(8))), hours = Math.min(Math.max(+env.SESSION_HOURS || 12, 1), 24), now = deps.now();
   await env.DB.batch([env.DB.prepare('DELETE FROM sessions WHERE exp < ?').bind(now), env.DB.prepare('DELETE FROM attempts WHERE exp < ?').bind(now),
     env.DB.prepare('INSERT INTO sessions(id, staff, name, unit, role, created, exp) VALUES(?, ?, ?, ?, ?, ?, ?)').bind(await sha(tok), (await sha('staff:' + code)).slice(0, 32), me.name, me.unit, role, now, now + hours * 3600e3)]);
-  return json({ ok: true, user: { name: me.name, unit: me.unit, role, health: await healthOf(env, (await sha('staff:' + code)).slice(0, 32), role) } }, 200, { 'set-cookie': setCookie(tok, hours * 3600) });
+  return json({ ok: true, user: { name: me.name, unit: me.unit, role, health: await healthOf(env, (await sha('staff:' + code)).slice(0, 32)) } }, 200, { 'set-cookie': setCookie(tok, hours * 3600) });
 }
 
 // ---------- 3.9) Lost & Found: กติกานับรายการชุดเดียวสำหรับยอดรายวัน รายเดือน รายปี รายการในหน้าเว็บ และข้อมูลที่ผู้ช่วย AI ใช้ (รอบ 15.7) ----------
@@ -958,7 +959,7 @@ async function handleCore(request, env, deps) {
     if (!api) { if (request.method !== 'GET' && request.method !== 'HEAD') throw new Err(405, 'method'); return await publicAsset(env, path === '/' ? 'index.html' : path.slice(1), deps, url.origin, /^\d{4,12}$/.test(url.searchParams.get('v') || '')); }
     if (path === '/api/health') {                 // สาธารณะ: สถานะขั้นต่ำเท่านั้น · รายละเอียด/ตรวจแหล่งข้อมูล (?probe=1) เฉพาะผู้ดูแลที่ Login แล้ว
       if (url.searchParams.get('probe') !== '1') return json({ ok: true, now: bkk(deps.now()) });
-      await need(request, env, deps, true);
+      if (!(await need(request, env, deps, true)).health) throw new Err(403, 'forbidden');      // สถานะแหล่งข้อมูลเป็นรายละเอียดวินิจฉัย: ต้องเป็นผู้ดูแลและมีสิทธิ์สุขภาพข้อมูล
       const out = { ok: true, ref: str(env.ASSET_REF) || (env.ASSETS ? 'pages' : ''), network: net.mode, now: bkk(deps.now()), ai: env.LLM_API_URL ? 'external' : env.AI && env.AI_MODEL ? 'workers-ai' : 'none', admins: str(env.ADMIN_CODES) ? 'set' : 'unset', sources: {} };
       for (const k of Object.keys(SOURCES(env))) { try { await table(env, k, deps); out.sources[k] = 'ok'; } catch (e) { out.sources[k] = e instanceof Err ? e.code : 'internal'; } }
       try { await env.DB.prepare('SELECT 1 AS x').first(); out.db = 'ok'; } catch (e) { out.db = 'error'; }
@@ -966,7 +967,7 @@ async function handleCore(request, env, deps) {
     }
     if (path === '/api/relay/enroll' && request.method === 'POST') return await relayEnroll(request, env, deps);
     if (path === '/api/relay/confirm' && request.method === 'POST') return await relayConfirm(request, env, deps);   // เรียกโดยสคริปต์ของเจ้าของไฟล์ (ไม่มี session) — ป้องกันด้วย token ใช้ครั้งเดียว
-    if (path === '/api/me') { const s = await session(request, env, deps); if (s) { s.role = await roleOf(env, s.staff); s.health = await healthOf(env, s.staff, s.role); } return s ? json({ ok: true, user: { name: s.name, unit: s.unit, role: s.role, health: s.health }, exp: s.exp }) : json({ ok: false, code: 'no-session' }, 401); }
+    if (path === '/api/me') { const s = await session(request, env, deps); if (s) { s.role = await roleOf(env, s.staff); s.health = await healthOf(env, s.staff); } return s ? json({ ok: true, user: { name: s.name, unit: s.unit, role: s.role, health: s.health }, exp: s.exp }) : json({ ok: false, code: 'no-session' }, 401); }
     const m = request.method;
     if (path === '/api/login' && m === 'POST') return await login(request, env, deps, net);
     if (path === '/api/logout' && m === 'POST') { sameOrigin(request); const tok = cookieOf(request); if (tok) await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(await sha(tok)).run(); return json({ ok: true }, 200, { 'set-cookie': setCookie('x', 0) }); }
